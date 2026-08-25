@@ -109,8 +109,13 @@ enum AppText: String {
     case mainPrompt = "Kill everybody?"
     case killEverybody = "Kill Everybody"
     case spareSome = "Spare Some"
-    case quit = "Quit"
-    case manageExceptions = "Manage Exceptions…"
+    case settings = "Settings"
+    case suspendedAppFound = "1 app is paused."
+    case suspendedAppsFound = "%d apps are paused."
+    case killOrRevivePrompt = "Kill everybody? Revive everybody?"
+    case reviveEverybody = "Revive Everybody"
+    case reviveFailed = "Some apps are still paused."
+    case reviveFailureDetail = "%d paused processes remain. Close the memory-hungry app, then try again."
     case someAppsRemain = "Some apps survived."
     case killResult = "%d succeeded, %d failed to quit, and %d failed to disable relaunching.\n%@"
     case retryAsAdmin = "Retry as Administrator"
@@ -170,10 +175,15 @@ private enum AppTranslations {
         .overwrite: "덮어쓰기",
         .readFailed: "읽기 실패",
         .mainPrompt: "다 죽일까요?",
-        .killEverybody: "다죽이기",
+        .killEverybody: "다 죽이기",
         .spareSome: "적당히 죽이기",
-        .quit: "종료",
-        .manageExceptions: "예외 앱 설정…",
+        .settings: "설정",
+        .suspendedAppFound: "멈춘 앱이 1개 있습니다.",
+        .suspendedAppsFound: "멈춘 앱이 %d개 있습니다.",
+        .killOrRevivePrompt: "다 죽일까요? 다 살릴까요?",
+        .reviveEverybody: "다 살리기",
+        .reviveFailed: "아직 멈춰 있는 앱이 있어요",
+        .reviveFailureDetail: "멈춘 프로세스 %d개가 남았습니다. 메모리를 많이 쓰는 앱을 종료한 뒤 다시 시도해 주세요.",
         .someAppsRemain: "일부 앱이 남았어요",
         .killResult: "%d개 성공, %d개 종료 실패, %d개 자동 실행 해제 실패.\n%@",
         .retryAsAdmin: "관리자 권한으로 재시도",
@@ -234,8 +244,13 @@ private enum AppTranslations {
         .mainPrompt: "みんな殺す？",
         .killEverybody: "みんな殺す",
         .spareSome: "ほどほどに殺す",
-        .quit: "終了",
-        .manageExceptions: "例外アプリを設定…",
+        .settings: "設定",
+        .suspendedAppFound: "停止中のアプリが1件あります。",
+        .suspendedAppsFound: "停止中のアプリが%d件あります。",
+        .killOrRevivePrompt: "みんな殺す？ みんな生き返らせる？",
+        .reviveEverybody: "みんな生き返らせる",
+        .reviveFailed: "まだ停止中のアプリがあります",
+        .reviveFailureDetail: "停止中のプロセスが%d件残っています。メモリを大量に使用しているアプリを終了してから、もう一度お試しください。",
         .someAppsRemain: "生き残ったアプリがあります",
         .killResult: "%d件成功、%d件の終了に失敗、%d件の自動起動解除に失敗しました。\n%@",
         .retryAsAdmin: "管理者権限で再試行",

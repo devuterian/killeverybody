@@ -32,7 +32,8 @@ Inspired by kippler’s Windows utility [AllKill](http://kippler.com/allkill/) (
 | --- | --- |
 | **Kill Everybody** | Kills running apps and their child processes. Only the fixed system denylist and killeverybody itself are spared; saved exemptions do not apply. |
 | **Spare Some** | Uses the same scope, but skips apps you exempted, apps treated as menu-bar utilities, built-in presets, and `LSUIElement` apps. |
-| **Manage Exceptions…** | Shows apps with their icons and lets you search by name, bundle ID, or path. Filters and a remembered sort menu keep the list manageable. |
+| **Revive Everybody** | When paused GUI apps are detected, sends `SIGCONT` to those apps and their paused child or helper processes in one go. |
+| **Settings** | Shows apps with their icons and lets you search by name, bundle ID, or path. Filters and a remembered sort menu keep the list manageable. |
 | **Force Quit This App** | Right-click a running app to quit only that app and its child or helper processes, with no extra confirmation. Its exemption stays unchanged. |
 | **한국어 · English · 日本語** | Choose a language under Advanced and the main alert and settings UI update immediately. |
 | **Relaunch suppression** | Unloads matching third-party LaunchAgents for the current login session. They can load normally again after the next login. |
@@ -56,12 +57,13 @@ Sparkle checks for a new version in the background when the app starts. Use **Ch
 
 1. Launching the app opens a native macOS-style **“Kill everybody?”** alert.
 2. Choose **Kill Everybody** when you really want to clear out everything in scope.
-3. To keep selected apps alive, check them under **Manage Exceptions…**, then choose **Spare Some**.
-4. Choose **Quit**, or press `Esc`, to close only killeverybody.
+3. To keep selected apps alive, check them under **Settings**, then choose **Spare Some**.
+4. If paused apps are detected, the alert changes to **“%d apps are paused. Kill everybody? Revive everybody?”** Choose **Revive Everybody** to resume them immediately, or **Kill Everybody** to run the existing aggressive kill.
+5. Choose **Cancel**, or press `Esc`, to close only killeverybody.
 
 ### Apps to Spare
 
-Choose **Manage Exceptions…** to open a separate settings window.
+Choose **Settings** to open a separate settings window.
 
 - Installed and running apps appear with their icons.
 - Search by app name, bundle ID, or path.
@@ -95,6 +97,7 @@ The CLI does not read the app’s saved settings automatically. Export a policy 
 ## Scope and limitations
 
 - Targets are **running apps owned by the current user and their child processes**. It does not kill every shell or background process merely because it has the same UID.
+- Resume targets are likewise limited to actually stopped processes in the current user’s GUI app trees. Separately stopped shell jobs are left alone.
 - Core system processes and killeverybody itself are excluded by a fixed denylist.
 - App helpers are grouped under their outermost app bundle when exemptions are evaluated.
 - Relaunch suppression only unloads matching third-party entries found in `~/Library/LaunchAgents` and `/Library/LaunchAgents` for the current GUI session. It does not edit plists or login items.

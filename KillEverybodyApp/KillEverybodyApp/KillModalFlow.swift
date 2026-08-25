@@ -30,7 +30,21 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
     }
 
     private func showMainPrompt() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let suspended = ProcessEnumerator.collectSuspendedApplications()
+            DispatchQueue.main.async {
+                self.presentMainPrompt(suspended: suspended)
+            }
+        }
+    }
+
+    private func presentMainPrompt(suspended: SuspendedApplicationSnapshot) {
         NSApp.activate(ignoringOtherApps: true)
+
+        if !suspended.isEmpty {
+            presentRecoveryPrompt(suspended: suspended)
+            return
+        }
 
         let alert = NSAlert()
         alert.messageText = settings.text(.mainPrompt)
@@ -40,12 +54,10 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
         
         let killAllBtn = alert.addButton(withTitle: settings.text(.killEverybody))
         killAllBtn.hasDestructiveAction = true
-        
         alert.addButton(withTitle: settings.text(.spareSome))
-        
-        let cancelBtn = alert.addButton(withTitle: settings.text(.quit))
-        cancelBtn.keyEquivalent = "\u{1b}" // ESC 키를 종료에 할당
-        alert.addButton(withTitle: settings.text(.manageExceptions))
+        alert.addButton(withTitle: settings.text(.settings))
+        let cancelButton = alert.addButton(withTitle: settings.text(.cancel))
+        cancelButton.keyEquivalent = "\u{1b}"
 
         let response = alert.runModal()
         switch response {
@@ -54,14 +66,82 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
         case .alertSecondButtonReturn:
             startKill(aggressive: false)
         case .alertThirdButtonReturn:
-            NSApp.terminate(nil)
+            showSettingsWindow()
         case NSApplication.ModalResponse(
             rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + 3
         ):
-            showSettingsWindow()
+            NSApp.terminate(nil)
         default:
             showMainPrompt()
         }
+    }
+
+    private func presentRecoveryPrompt(suspended: SuspendedApplicationSnapshot) {
+        let alert = NSAlert()
+        alert.messageText = suspended.applicationCount == 1
+            ? settings.text(.suspendedAppFound)
+            : settings.format(.suspendedAppsFound, suspended.applicationCount)
+        alert.informativeText = settings.text(.killOrRevivePrompt)
+        alert.alertStyle = .warning
+        alert.icon = NSApp.applicationIconImage
+
+        let reviveButton = alert.addButton(withTitle: settings.text(.reviveEverybody))
+        reviveButton.keyEquivalent = "\r"
+        reviveButton.isBordered = false
+        reviveButton.wantsLayer = true
+        reviveButton.layer?.backgroundColor = NSColor.systemBlue.cgColor
+        reviveButton.layer?.cornerRadius = 14
+        reviveButton.contentTintColor = .white
+        reviveButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        let killAllButton = alert.addButton(withTitle: settings.text(.killEverybody))
+        killAllButton.hasDestructiveAction = true
+        alert.addButton(withTitle: settings.text(.settings))
+        let cancelButton = alert.addButton(withTitle: settings.text(.cancel))
+        cancelButton.keyEquivalent = "\u{1b}"
+
+        let response = alert.runModal()
+        switch response {
+        case .alertFirstButtonReturn:
+            resumeSuspendedApplications(suspended)
+        case .alertSecondButtonReturn:
+            startKill(aggressive: true)
+        case .alertThirdButtonReturn:
+            showSettingsWindow()
+        case NSApplication.ModalResponse(
+            rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + 3
+        ):
+            NSApp.terminate(nil)
+        default:
+            showMainPrompt()
+        }
+    }
+
+    private func resumeSuspendedApplications(_ suspended: SuspendedApplicationSnapshot) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let failures = KillExecutor.resumeLocally(pids: suspended.pids)
+            Thread.sleep(forTimeInterval: 0.35)
+            let stillSuspended = Set(ProcessEnumerator.collectSuspendedApplications().pids)
+                .intersection(suspended.pids)
+            let failedPIDs = Set(failures.map(\.0)).union(stillSuspended)
+            DispatchQueue.main.async {
+                guard !failedPIDs.isEmpty else {
+                    NSApp.terminate(nil)
+                    return
+                }
+                self.showResumeFailure(count: failedPIDs.count)
+            }
+        }
+    }
+
+    private func showResumeFailure(count: Int) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = settings.text(.reviveFailed)
+        alert.informativeText = settings.format(.reviveFailureDetail, count)
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: settings.text(.ok))
+        _ = alert.runModal()
+        NSApp.terminate(nil)
     }
 
     private func startKill(aggressive: Bool) {

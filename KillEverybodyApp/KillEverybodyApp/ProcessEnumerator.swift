@@ -49,6 +49,13 @@ struct KillCandidate: Identifiable, Hashable {
     }
 }
 
+struct SuspendedApplicationSnapshot {
+    let applicationCount: Int
+    let pids: [pid_t]
+
+    var isEmpty: Bool { pids.isEmpty }
+}
+
 enum ProcessEnumerator {
     private static var ownBundleID: String? { Bundle.main.bundleIdentifier }
 
@@ -92,6 +99,54 @@ enum ProcessEnumerator {
             respectUserAndAgentProtection: false,
             targetBundleID: bundleID,
             excludingPID: excludingPID
+        )
+    }
+
+    /// 현재 사용자의 GUI 앱과 그 자식 중 정지 상태(`T`)인 프로세스를 찾는다.
+    /// 셸에서 따로 멈춘 작업까지 깨우지 않도록 실행 중인 앱 트리로 범위를 제한한다.
+    static func collectSuspendedApplications(
+        excludingPID: pid_t = getpid()
+    ) -> SuspendedApplicationSnapshot {
+        let uid = getuid()
+        let rows = parsePS().filter { $0.uid == uid }
+        let rowsByPID = Dictionary(uniqueKeysWithValues: rows.map { ($0.pid, $0) })
+        let childrenByParent = Dictionary(grouping: rows, by: \.ppid)
+        var applicationKeys: Set<String> = []
+        var suspendedPIDs: Set<pid_t> = []
+
+        for app in NSWorkspace.shared.runningApplications {
+            let seedPID = app.processIdentifier
+            guard seedPID != excludingPID,
+                  !app.isTerminated,
+                  app.activationPolicy != .prohibited
+            else { continue }
+            if let ownBundleID, app.bundleIdentifier == ownBundleID { continue }
+
+            let executablePath = app.executableURL?.path ?? ProcPath.path(for: seedPID)
+            let appRoot = executablePath.flatMap(PlistHelpers.topLevelApplicationRoot)
+                ?? app.bundleURL
+            let applicationKey = appRoot?.path
+                ?? app.bundleIdentifier
+                ?? "pid:\(seedPID)"
+
+            var pending = [seedPID]
+            var seen: Set<pid_t> = []
+            var stoppedInThisApp: Set<pid_t> = []
+            while let pid = pending.popLast() {
+                guard seen.insert(pid).inserted, pid != excludingPID else { continue }
+                pending.append(contentsOf: childrenByParent[pid, default: []].map(\.pid))
+                guard let row = rowsByPID[pid], row.state.contains("T") else { continue }
+                stoppedInThisApp.insert(pid)
+            }
+
+            guard !stoppedInThisApp.isEmpty else { continue }
+            applicationKeys.insert(applicationKey)
+            suspendedPIDs.formUnion(stoppedInThisApp)
+        }
+
+        return SuspendedApplicationSnapshot(
+            applicationCount: applicationKeys.count,
+            pids: suspendedPIDs.sorted()
         )
     }
 
@@ -278,13 +333,14 @@ enum ProcessEnumerator {
         let pid: pid_t
         let ppid: pid_t
         let uid: uid_t
+        let state: String
         let comm: String
     }
 
     private static func parsePS() -> [PSRow] {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
-        p.arguments = ["-axo", "pid=,ppid=,uid=,comm="]
+        p.arguments = ["-axo", "pid=,ppid=,uid=,state=,comm="]
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = Pipe()
@@ -303,14 +359,15 @@ enum ProcessEnumerator {
         for line in s.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { continue }
-            let parts = trimmed.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
-            guard parts.count >= 4,
+            let parts = trimmed.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: true)
+            guard parts.count >= 5,
                   let pid = Int32(parts[0]),
                   let ppid = Int32(parts[1]),
                   let u = UInt32(parts[2])
             else { continue }
-            let comm = String(parts[3])
-            rows.append(PSRow(pid: pid, ppid: ppid, uid: uid_t(u), comm: comm))
+            let state = String(parts[3])
+            let comm = String(parts[4])
+            rows.append(PSRow(pid: pid, ppid: ppid, uid: uid_t(u), state: state, comm: comm))
         }
         return rows
     }

@@ -6,9 +6,17 @@ enum KillExecutor {
     private static let chunkSize = 80
 
     static func killLocally(pids: [pid_t]) -> [(pid_t, String)] {
+        send(SIGKILL, to: pids)
+    }
+
+    static func resumeLocally(pids: [pid_t]) -> [(pid_t, String)] {
+        send(SIGCONT, to: pids)
+    }
+
+    private static func send(_ signal: Int32, to pids: [pid_t]) -> [(pid_t, String)] {
         var failures: [(pid_t, String)] = []
         for pid in pids {
-            if kill(pid, SIGKILL) != 0 {
+            if kill(pid, signal) != 0 {
                 if errno == ESRCH { continue }
                 let err = String(cString: strerror(errno))
                 failures.append((pid, err))

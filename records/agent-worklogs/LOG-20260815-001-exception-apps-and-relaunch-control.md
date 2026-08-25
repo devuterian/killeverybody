@@ -107,3 +107,21 @@ Implement the accepted behavior on top of GitHub main without running a destruct
 - Output: direct sort choices and all three languages persisted; isolated parent and child PIDs both stopped while killeverybody stayed open; `/Applications/killeverybody.app` reports 3.0.0 build 18 and opens in Korean with the new labels
 - Blockers: Xcode reports an unrelated stale iOS CoreSimulator warning while both macOS targets build successfully; SharedFileList deprecation warnings remain the intentional no-password compatibility path
 - Next: review the final diff, commit, publish through CI, and merge
+
+## Entry 2026-08-26 15-30-00 KST
+
+- Action: added a conditional recovery prompt for stopped GUI apps, with immediate resume, aggressive kill, settings, and cancel actions in Korean, English, and Japanese.
+- Files touched: process enumeration, signal execution, modal flow, localization, three README files, changelog, spec, status
+- Checks run: Swift smoke typecheck; isolated stopped-app and UI checks pending
+- Output: normal launches retain the two kill modes, while a detected stopped app tree switches the alert to the requested kill-or-revive copy without touching stopped shell jobs
+- Blockers: none
+- Next: validate detection and `SIGCONT` with isolated GUI app fixtures, inspect all three localized alerts, then install the verified app
+
+## Entry 2026-08-26 03-39-01 KST
+
+- Action: matched the recovery alert buttons to the existing native kill prompt, keeping only the requested blue resume and red destructive colors; completed isolated resume and localized UI validation.
+- Files touched: modal flow and current worklog
+- Checks run: Korean/English/Japanese alert inspection, existing-prompt visual comparison, isolated GUI app `SIGSTOP`/resume, Debug and Release app builds, Release CLI build, moderate/aggressive dry-runs, execute-without-yes refusal, smoke typecheck, Impeccable detector, diff whitespace check
+- Output: all four recovery actions now share the existing 28-point rounded button proportions; the test app changed from stopped to running and killeverybody exited after resume; the verified 3.0.0 build 18 app was installed in `/Applications` and opened in Korean; no real user app or session was killed
+- Blockers: Xcode reports the existing stale iOS CoreSimulator warning while both macOS targets build successfully; SharedFileList deprecation warnings remain the intentional no-password compatibility path
+- Next: commit the verified implementation branch for handoff
