@@ -3,7 +3,7 @@ name: Swift smoke check
 on:
   workflow_dispatch:
   push:
-    tags-ignore: ["**"]
+    branches: ["**"]
     paths:
       - "KillEverybodyApp/**"
       - "scripts/smoke-check.sh"
