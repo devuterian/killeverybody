@@ -2,7 +2,7 @@
 
 ## 요구 사항
 
-- macOS 13(Ventura) 이상 권장
+- 실행 최소 환경: **macOS 13.0(Ventura) 이상** (개발·빌드도 최신 macOS와 전체 Xcode 권장)
 - **Xcode** (SwiftUI 앱은 `xcodebuild`에 전체 Xcode가 필요한 경우가 많음)
 
 ## Xcode에서

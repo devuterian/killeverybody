@@ -11,7 +11,7 @@
 
 ## Current State Summary
 
-`KillEverybodyApp/`의 현재 제품 버전은 **3.1.0(빌드 19)**이다. 종료 후보는 실행 중인 앱과 자식 프로세스로 제한하며, 앱 단위 예외(다른 앱의 자식으로 실행된 보호 앱 하위 트리 포함)·LSUIElement·메뉴바 프리셋·세션 LaunchAgent 억제를 제공한다. 시작할 때 멈춘 GUI 앱을 찾으면 다 살리기·다 죽이기·설정·취소를 표시하고, 다 살리기는 셸 작업을 제외한 정지 앱 프로세스에 `SIGCONT`를 보낸다. 예외 앱 화면은 설치 앱 아이콘·검색·필터·자동 저장·3가지 정렬·자동 보호 배지·실시간 목록 갱신·경로 단위 우클릭 강제 종료를 지원한다. 한국어·English·日本語를 앱 안에서 직접 고를 수 있고, 권한 창 없는 읽기 전용 API로 로그인 앱을 비동기 조회해 첫 실행 기본값으로 쓴다. 정책 JSON(버전 검증·정규화·2MB 제한), CLI dry-run, Releases 링크와 Sparkle 2.11.1 자동 확인·설치도 유지한다.
+`KillEverybodyApp/`의 현재 제품 버전은 **3.1.0(빌드 19)**이다. 종료 후보는 실행 중인 앱과 자식 프로세스로 제한하며, 앱 단위 예외(다른 앱의 자식으로 실행된 보호 앱 하위 트리 포함)·LSUIElement·메뉴바 프리셋·세션 LaunchAgent 억제를 제공한다. 시작할 때 멈춘 GUI 앱을 찾으면 다 살리기·다 죽이기·설정·취소를 표시하고, 다 살리기는 지정된 셸 하위 트리를 제외한 같은 최상위 앱 번들의 정지 프로세스에 `SIGCONT`를 보낸다. 예외 앱 화면은 설치 앱 아이콘·검색·필터·자동 저장·3가지 정렬·자동 보호 배지·실시간 목록 갱신·경로 단위 우클릭 강제 종료를 지원한다. 한국어·English·日本語를 앱 안에서 직접 고를 수 있고, 권한 창 없는 읽기 전용 API로 로그인 앱을 비동기 조회해 첫 실행 기본값으로 쓴다. 정책 JSON(버전 검증·정규화·2 MiB 제한), CLI dry-run, Releases 링크와 Sparkle 2.11.1 자동 확인·설치도 유지한다.
 
 ## Active Phases Or Tracks
 
@@ -31,7 +31,7 @@
 - **Goal:** 원격 저장소에 푸시·README·릴리즈(DMG)
 - **Status:** `done`
 - **Why this matters now:** 배포 요청
-- **Current work:** 공개 저장소·태그 릴리즈·CI DMG 업로드 완료([README.md](README.md), [Releases](https://github.com/devuterian/killeverybody/releases))
+- **Current work:** v3.1.0(빌드 19)까지 공개 저장소·태그 릴리즈·CI DMG 업로드([README.md](README.md), [Releases](https://github.com/devuterian/killeverybody/releases))
 - **Exit criteria:** 원격 `main`에 푸시
 - **Dependencies:** —
 - **Risks:** 없음

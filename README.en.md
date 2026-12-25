@@ -26,20 +26,22 @@ Inspired by kippler’s Windows utility [AllKill](http://kippler.com/allkill/) (
 /Volumes/killeverybody/killeverybody-cli --dry-run
 ```
 
+> The CLI does not read saved GUI exemptions automatically. Export a policy JSON from the app and pass it with `--policy` to preview the same exemptions.
+
 ## Features
 
 | Feature | What it does |
 | --- | --- |
 | **Kill Everybody** | Kills running apps and their child processes. Only the fixed system denylist and killeverybody itself are spared; saved exemptions do not apply. |
 | **Spare Some** | Uses the same scope, but skips apps you exempted, apps treated as menu-bar utilities, built-in presets, and `LSUIElement` apps. |
-| **Revive Everybody** | When paused GUI apps are detected, sends `SIGCONT` to those apps and their paused child or helper processes in one go. |
+| **Revive Everybody** | When paused GUI apps are detected, sends `SIGCONT` to stopped processes belonging to the same top-level app bundle in one go (excluding designated shell subtrees). |
 | **Settings** | Shows apps with their icons and lets you search by name, bundle ID, or path. Filters and a remembered sort menu keep the list manageable. |
 | **Force Quit This App** | Right-click a running app to quit only that app and its child or helper processes, with no extra confirmation. Its exemption stays unchanged. |
 | **한국어 · English · 日本語** | Choose a language under Advanced and the main alert and settings UI update immediately. |
 | **Relaunch suppression** | Unloads matching third-party LaunchAgents for the current login session. They can load normally again after the next login. |
 | **Automatic updates** | Sparkle checks GitHub Releases and automatically downloads and installs an update when possible. |
 
-When every kill succeeds, killeverybody quits cleanly without showing a result dialog. If something fails, it shows the result and offers an administrator retry when relevant.
+When a bulk kill fully succeeds, killeverybody quits cleanly without showing a result dialog. If anything fails, it shows the result and offers an administrator retry button when process kills fail.
 
 ## Install and update
 
@@ -79,10 +81,10 @@ Choose **Settings** to open a separate settings window.
 `killeverybody-cli` in the DMG defaults to a dry run. It prints candidates and sends no signals.
 
 ```bash
-# Kill Moderately candidates
+# Spare Some candidates
 /Volumes/killeverybody/killeverybody-cli --dry-run
 
-# Kill Everything candidates
+# Kill Everybody candidates
 /Volumes/killeverybody/killeverybody-cli --aggressive --dry-run
 
 # JSON output
@@ -97,7 +99,7 @@ The CLI does not read the app’s saved settings automatically. Export a policy 
 ## Scope and limitations
 
 - Targets are **running apps owned by the current user and their child processes**. It does not kill every shell or background process merely because it has the same UID.
-- Resume targets are likewise limited to actually stopped processes in the current user’s GUI app trees. Separately stopped shell jobs are left alone.
+- Resume targets are limited to actually stopped processes within the same top-level GUI app bundle for the current user; stopped jobs under designated shell subtrees are left alone.
 - Core system processes and killeverybody itself are excluded by a fixed denylist.
 - App helpers are grouped under their outermost app bundle when exemptions are evaluated.
 - Relaunch suppression only unloads matching third-party entries found in `~/Library/LaunchAgents` and `/Library/LaunchAgents` for the current GUI session. It does not edit plists or login items.
