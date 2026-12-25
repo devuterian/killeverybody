@@ -19,22 +19,36 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
         let agentFailureDetails: [LaunchAgentSuppressor.Failure]
 
         var successCount: Int { attemptedCount - failureDetails.count }
-        var failedPIDs: [pid_t] { failureDetails.map(\.pid) }
+        let failedProcesses: [ProcessIdentity]
         var needsAdminRetry: Bool { !failureDetails.isEmpty }
         var hasFailures: Bool { !failureDetails.isEmpty || !agentFailureDetails.isEmpty }
     }
 
     func attachAndStart(settings: SettingsStore) {
         self.settings = settings
-        DispatchQueue.main.async { self.showMainPrompt() }
+        Task { @MainActor in
+            await settings.loginTask?.value
+            self.showMainPrompt()
+        }
     }
 
     private func showMainPrompt() {
         DispatchQueue.global(qos: .userInitiated).async {
-            let suspended = ProcessEnumerator.collectSuspendedApplications()
-            DispatchQueue.main.async {
-                self.presentMainPrompt(suspended: suspended)
-            }
+            do {
+                let suspended = try ProcessEnumerator.collectSuspendedApplications()
+                DispatchQueue.main.async { self.presentMainPrompt(suspended: suspended) }
+            } catch { self.reportSnapshotFailure() }
+        }
+    }
+
+    private func reportSnapshotFailure() {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = self.settings.text(.snapshotFailed)
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: self.settings.text(.ok))
+            alert.runModal()
+            NSApp.terminate(nil)
         }
     }
 
@@ -118,10 +132,13 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
 
     private func resumeSuspendedApplications(_ suspended: SuspendedApplicationSnapshot) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let failures = KillExecutor.resumeLocally(pids: suspended.pids)
+            let failures = KillExecutor.resumeLocally(processes: suspended.processes)
             Thread.sleep(forTimeInterval: 0.35)
-            let stillSuspended = Set(ProcessEnumerator.collectSuspendedApplications().pids)
-                .intersection(suspended.pids)
+            guard let snapshot = try? ProcessEnumerator.collectSuspendedApplications() else {
+                self.reportSnapshotFailure()
+                return
+            }
+            let stillSuspended = Set(snapshot.processes).intersection(suspended.processes).map(\.pid)
             let failedPIDs = Set(failures.map(\.0)).union(stillSuspended)
             DispatchQueue.main.async {
                 guard !failedPIDs.isEmpty else {
@@ -147,10 +164,10 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
     private func startKill(aggressive: Bool) {
         let protected = settings.protectedBundleIDs()
         DispatchQueue.global(qos: .userInitiated).async {
-            let list = ProcessEnumerator.collectUserKillCandidates(
+            guard let list = try? ProcessEnumerator.collectUserKillCandidates(
                 aggressive: aggressive,
                 protectedBundleIDs: protected
-            )
+            ) else { self.reportSnapshotFailure(); return }
             DispatchQueue.main.async {
                 self.presentAfterEnumerate(list: list)
             }
@@ -165,14 +182,17 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
             return
         }
 
-        let pids = list.map(\.pid)
+        let processes = list.map(\.identity)
         let bundleIDs = Set(list.compactMap(\.bundleID))
         DispatchQueue.global(qos: .userInitiated).async {
             let agentFailures = LaunchAgentSuppressor.bootout(bundleIDs: bundleIDs)
+            let failures = KillExecutor.killLocally(processes: processes)
+            let failedIDs = Set(failures.map(\.0))
             let summary = KillResultSummary(
-                attemptedCount: pids.count,
-                failureDetails: KillExecutor.killLocally(pids: pids),
-                agentFailureDetails: agentFailures
+                attemptedCount: processes.count,
+                failureDetails: failures,
+                agentFailureDetails: agentFailures,
+                failedProcesses: processes.filter { failedIDs.contains($0.pid) }
             )
             DispatchQueue.main.async {
                 self.showKillResult(summary: summary)
@@ -223,13 +243,13 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
     private func retryFailedKillsWithAdmin(summary: KillResultSummary) {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                try KillExecutor.killWithAdmin(pids: summary.failedPIDs)
+                try KillExecutor.killWithAdmin(processes: summary.failedProcesses)
                 DispatchQueue.main.async {
-                    self.showAdminRetryResult(error: nil, retriedCount: summary.failedPIDs.count)
+                    self.showAdminRetryResult(error: nil, retriedCount: summary.failedProcesses.count)
                 }
             } catch {
                 DispatchQueue.main.async {
-                    self.showAdminRetryResult(error: error, retriedCount: summary.failedPIDs.count)
+                    self.showAdminRetryResult(error: error, retriedCount: summary.failedProcesses.count)
                 }
             }
         }
@@ -258,6 +278,7 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
     }
 
     private func showSettingsWindow() {
+        settings.catalogRevision &+= 1
         if let settingsWindow {
             settingsWindow.title = "killeverybody"
             settingsWindow.makeKeyAndOrderFront(nil)
@@ -283,7 +304,10 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
-        DispatchQueue.main.async { self.showMainPrompt() }
+        Task { @MainActor in
+            await settings.loginTask?.value
+            self.showMainPrompt()
+        }
         return false
     }
 }

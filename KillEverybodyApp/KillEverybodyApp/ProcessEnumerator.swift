@@ -34,7 +34,8 @@ enum KillScope: String, CaseIterable, Identifiable {
 }
 
 struct KillCandidate: Identifiable, Hashable {
-    let id: Int32
+    let identity: ProcessIdentity
+    var id: Int32 { identity.pid }
     var pid: pid_t { id }
     let name: String
     let path: String?
@@ -51,9 +52,26 @@ struct KillCandidate: Identifiable, Hashable {
 
 struct SuspendedApplicationSnapshot {
     let applicationCount: Int
-    let pids: [pid_t]
+    let processes: [ProcessIdentity]
 
-    var isEmpty: Bool { pids.isEmpty }
+    var isEmpty: Bool { processes.isEmpty }
+}
+
+struct ProcessIdentity: Hashable {
+    let pid: pid_t
+    let uid: uid_t
+    let seconds: UInt64
+    let microseconds: UInt64
+
+    static func read(_ pid: pid_t, requireStopped: Bool = false) -> Self? {
+        guard pid > 0 else { return nil }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout.size(ofValue: info))
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+              info.pbi_pid == UInt32(pid), info.pbi_start_tvsec > 0,
+              !requireStopped || info.pbi_status == SSTOP else { return nil }
+        return Self(pid: pid, uid: info.pbi_uid, seconds: info.pbi_start_tvsec, microseconds: info.pbi_start_tvusec)
+    }
 }
 
 enum ProcessEnumerator {
@@ -63,12 +81,12 @@ enum ProcessEnumerator {
         scope: KillScope,
         protectedBundleIDs: Set<String>,
         excludingPID: pid_t = getpid()
-    ) -> [KillCandidate] {
+    ) throws -> [KillCandidate] {
         switch scope {
         case .guiOnly:
-            return collectGUI(protectedBundleIDs: protectedBundleIDs, excludingPID: excludingPID)
+            return try collectGUI(protectedBundleIDs: protectedBundleIDs, excludingPID: excludingPID)
         case .userProcesses, .adminUserProcesses:
-            return collectUserProcesses(
+            return try collectUserProcesses(
                 protectedBundleIDs: protectedBundleIDs,
                 respectUserAndAgentProtection: true,
                 excludingPID: excludingPID
@@ -81,8 +99,8 @@ enum ProcessEnumerator {
         aggressive: Bool,
         protectedBundleIDs: Set<String>,
         excludingPID: pid_t = getpid()
-    ) -> [KillCandidate] {
-        collectApplicationProcesses(
+    ) throws -> [KillCandidate] {
+        try collectApplicationProcesses(
             protectedBundleIDs: protectedBundleIDs,
             respectUserAndAgentProtection: !aggressive,
             excludingPID: excludingPID
@@ -92,241 +110,154 @@ enum ProcessEnumerator {
     /// 예외 목록의 한 앱만 강제 종료할 때 사용한다. 선택한 앱과 자식 프로세스만 반환한다.
     static func collectApplicationKillCandidates(
         bundleID: String,
+        appURL: URL? = nil,
         excludingPID: pid_t = getpid()
-    ) -> [KillCandidate] {
-        collectApplicationProcesses(
+    ) throws -> [KillCandidate] {
+        try collectApplicationProcesses(
             protectedBundleIDs: [],
             respectUserAndAgentProtection: false,
             targetBundleID: bundleID,
+            targetURL: appURL,
             excludingPID: excludingPID
         )
     }
 
-    /// 현재 사용자의 GUI 앱과 그 자식 중 정지 상태(`T`)인 프로세스를 찾는다.
-    /// 셸에서 따로 멈춘 작업까지 깨우지 않도록 실행 중인 앱 트리로 범위를 제한한다.
-    static func collectSuspendedApplications(
-        excludingPID: pid_t = getpid()
-    ) -> SuspendedApplicationSnapshot {
-        let uid = getuid()
-        let rows = parsePS().filter { $0.uid == uid }
-        let rowsByPID = Dictionary(uniqueKeysWithValues: rows.map { ($0.pid, $0) })
-        let childrenByParent = Dictionary(grouping: rows, by: \.ppid)
-        var applicationKeys: Set<String> = []
-        var suspendedPIDs: Set<pid_t> = []
+    private static let shells: Set<String> = [
+        "zsh", "bash", "sh", "fish", "tcsh", "csh", "dash", "ksh", "nu", "pwsh", "login",
+    ]
 
-        for app in NSWorkspace.shared.runningApplications {
-            let seedPID = app.processIdentifier
-            guard seedPID != excludingPID,
-                  !app.isTerminated,
-                  app.activationPolicy != .prohibited
-            else { continue }
-            if let ownBundleID, app.bundleIdentifier == ownBundleID { continue }
+    private struct Tree {
+        let rows: [pid_t: PSRow]
+        let children: [pid_t: [PSRow]]
+        let apps: [NSRunningApplication]
 
-            let executablePath = app.executableURL?.path ?? ProcPath.path(for: seedPID)
-            let appRoot = executablePath.flatMap(PlistHelpers.topLevelApplicationRoot)
-                ?? app.bundleURL
-            let applicationKey = appRoot?.path
-                ?? app.bundleIdentifier
-                ?? "pid:\(seedPID)"
-
-            var pending = [seedPID]
-            var seen: Set<pid_t> = []
-            var stoppedInThisApp: Set<pid_t> = []
-            while let pid = pending.popLast() {
-                guard seen.insert(pid).inserted, pid != excludingPID else { continue }
-                pending.append(contentsOf: childrenByParent[pid, default: []].map(\.pid))
-                guard let row = rowsByPID[pid], row.state.contains("T") else { continue }
-                stoppedInThisApp.insert(pid)
-            }
-
-            guard !stoppedInThisApp.isEmpty else { continue }
-            applicationKeys.insert(applicationKey)
-            suspendedPIDs.formUnion(stoppedInThisApp)
+        init() throws {
+            let snapshot = try parsePS()
+            rows = Dictionary(snapshot.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
+            children = Dictionary(grouping: snapshot, by: \.ppid)
+            apps = NSWorkspace.shared.runningApplications.filter { !$0.isTerminated && $0.processIdentifier > 0 }
         }
 
-        return SuspendedApplicationSnapshot(
-            applicationCount: applicationKeys.count,
-            pids: suspendedPIDs.sorted()
-        )
+        func subtree(_ roots: Set<pid_t>) -> Set<pid_t> {
+            var pending = Array(roots)
+            var seen = Set<pid_t>()
+            while let pid = pending.popLast() {
+                guard seen.insert(pid).inserted else { continue }
+                pending.append(contentsOf: children[pid, default: []].map(\.pid))
+            }
+            return seen
+        }
+
+        func protectedPIDs(_ ids: Set<String>, moderate: Bool, excludingPID: pid_t) -> Set<pid_t> {
+            var roots: Set<pid_t> = [excludingPID]
+            var cache: [URL: Bool] = [:]
+            func protected(_ url: URL) -> Bool {
+                if let cached = cache[url] { return cached }
+                let result = PlistHelpers.bundleIdentifier(bundleURL: url).map(ids.contains) == true
+                    || PlistHelpers.isLSUIElement(bundleURL: url)
+                cache[url] = result
+                return result
+            }
+            for app in apps {
+                if let id = app.bundleIdentifier, id == ownBundleID || (moderate && ids.contains(id)) {
+                    roots.insert(app.processIdentifier)
+                }
+                if moderate, let url = app.bundleURL, protected(url) { roots.insert(app.processIdentifier) }
+            }
+            for row in rows.values {
+                if DenyList.isDenied(comm: row.name, path: row.path) {
+                    roots.insert(row.pid)
+                } else if moderate, row.bundles.contains(where: protected) {
+                    roots.insert(row.pid)
+                }
+            }
+            return subtree(roots)
+        }
     }
 
-    /// 실행 중인 앱을 루트로 삼아 그 자식 프로세스까지 모은다.
-    /// 같은 UID라는 이유만으로 시스템 에이전트나 셸 전체를 대상으로 삼지는 않는다.
+    static func collectSuspendedApplications(excludingPID: pid_t = getpid()) throws -> SuspendedApplicationSnapshot {
+        let tree = try Tree()
+        // A job can itself be registered with NSWorkspace; prune it even as a separate seed.
+        let shellRoots = tree.rows.values.filter { row in
+            shells.contains(row.name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "-")))
+        }
+        let blocked = tree.subtree(Set(shellRoots.map(\.pid)).union([excludingPID]))
+        var applications = Set<String>()
+        var stopped = Set<ProcessIdentity>()
+        for app in tree.apps where app.activationPolicy != .prohibited {
+            let seed = app.processIdentifier
+            guard let root = tree.rows[seed]?.root, root.pathExtension.lowercased() == "app" else { continue }
+            if let ownBundleID, app.bundleIdentifier == ownBundleID { continue }
+            var pending = [seed]
+            var seen = Set<pid_t>()
+            while let pid = pending.popLast() {
+                guard seen.insert(pid).inserted, !blocked.contains(pid), let row = tree.rows[pid],
+                      row.root?.path == root.path, let identity = row.identity else { continue }
+                pending.append(contentsOf: tree.children[pid, default: []].map(\.pid))
+                if row.state.first == "T" {
+                    applications.insert(root.path)
+                    stopped.insert(identity)
+                }
+            }
+        }
+        return SuspendedApplicationSnapshot(applicationCount: applications.count, processes: stopped.sorted { $0.pid < $1.pid })
+    }
+
     private static func collectApplicationProcesses(
         protectedBundleIDs: Set<String>,
         respectUserAndAgentProtection: Bool,
         targetBundleID: String? = nil,
+        targetURL: URL? = nil,
         excludingPID: pid_t
-    ) -> [KillCandidate] {
-        let uid = getuid()
-        let rows = parsePS().filter { $0.uid == uid }
-        let rowsByPID = Dictionary(uniqueKeysWithValues: rows.map { ($0.pid, $0) })
-        let childrenByParent = Dictionary(grouping: rows, by: \.ppid)
-        var candidatesByPID: [pid_t: KillCandidate] = [:]
-
-        for app in NSWorkspace.shared.runningApplications {
-            let seedPID = app.processIdentifier
-            guard seedPID != excludingPID,
-                  !app.isTerminated,
-                  app.activationPolicy != .prohibited
-            else { continue }
-            if let ownBundleID, app.bundleIdentifier == ownBundleID { continue }
-
-            let executablePath = app.executableURL?.path ?? ProcPath.path(for: seedPID)
-            let appRoot = executablePath.flatMap(PlistHelpers.topLevelApplicationRoot)
-                ?? app.bundleURL
-            let ownerBundleID = appRoot.flatMap(PlistHelpers.bundleIdentifier)
-                ?? app.bundleIdentifier
-            if let targetBundleID,
-               ownerBundleID != targetBundleID,
-               app.bundleIdentifier != targetBundleID
-            {
-                continue
-            }
-            let name = appRoot.map { FileManager.default.displayName(atPath: $0.path) }
-                ?? app.localizedName
-                ?? "pid \(seedPID)"
-
-            if let executablePath {
-                let comm = URL(fileURLWithPath: executablePath).lastPathComponent
-                if DenyList.isDenied(comm: comm, path: executablePath) { continue }
-            }
-
-            if respectUserAndAgentProtection {
-                if let ownerBundleID, protectedBundleIDs.contains(ownerBundleID) { continue }
-                if let bundleID = app.bundleIdentifier, protectedBundleIDs.contains(bundleID) { continue }
-                if let appRoot, PlistHelpers.isLSUIElement(bundleURL: appRoot) { continue }
-                if let bundleURL = app.bundleURL, PlistHelpers.isLSUIElement(bundleURL: bundleURL) { continue }
-            }
-
-            var pending = [seedPID]
-            var seen: Set<pid_t> = []
+    ) throws -> [KillCandidate] {
+        let tree = try Tree()
+        let blocked = tree.protectedPIDs(protectedBundleIDs, moderate: respectUserAndAgentProtection, excludingPID: excludingPID)
+        let targetPath = targetURL?.resolvingSymlinksInPath().path
+        var candidates: [pid_t: KillCandidate] = [:]
+        for app in tree.apps where app.activationPolicy != .prohibited {
+            let seed = app.processIdentifier
+            guard !blocked.contains(seed), let row = tree.rows[seed], row.identity != nil else { continue }
+            let root = row.root ?? app.bundleURL
+            let owner = root.flatMap(PlistHelpers.bundleIdentifier) ?? app.bundleIdentifier
+            if let targetPath {
+                guard root?.resolvingSymlinksInPath().path == targetPath else { continue }
+            } else if let targetBundleID, owner != targetBundleID && app.bundleIdentifier != targetBundleID { continue }
+            let name = root.map { FileManager.default.displayName(atPath: $0.path) } ?? app.localizedName ?? row.name
+            var pending = [seed]
+            var seen = Set<pid_t>()
             while let pid = pending.popLast() {
-                guard seen.insert(pid).inserted, pid != excludingPID else { continue }
-                pending.append(contentsOf: childrenByParent[pid, default: []].map(\.pid))
-                guard let row = rowsByPID[pid] else { continue }
-
-                let path = ProcPath.path(for: pid)
-                let comm = path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? row.comm
-                if DenyList.isDenied(comm: comm, path: path) { continue }
-                candidatesByPID[pid] = KillCandidate(
-                    id: pid,
-                    name: pid == seedPID ? name : comm,
-                    path: path,
-                    bundleID: ownerBundleID,
-                    reason: "앱 \(name)"
-                )
+                guard seen.insert(pid).inserted, !blocked.contains(pid), let item = tree.rows[pid],
+                      let identity = item.identity else { continue }
+                if let targetPath, let other = item.root, other.resolvingSymlinksInPath().path != targetPath { continue }
+                pending.append(contentsOf: tree.children[pid, default: []].map(\.pid))
+                candidates[pid] = KillCandidate(identity: identity, name: pid == seed ? name : item.name,
+                    path: item.path, bundleID: owner, reason: "앱 \(name)")
             }
         }
-
-        return candidatesByPID.values.sorted { $0.pid < $1.pid }
+        return candidates.values.sorted { $0.pid < $1.pid }
     }
 
-    private static func collectGUI(protectedBundleIDs: Set<String>, excludingPID: pid_t) -> [KillCandidate] {
-        var out: [KillCandidate] = []
-        let apps = NSWorkspace.shared.runningApplications
-
-        for app in apps {
-            if app.isTerminated { continue }
+    private static func collectGUI(protectedBundleIDs: Set<String>, excludingPID: pid_t) throws -> [KillCandidate] {
+        let tree = try Tree()
+        let blocked = tree.protectedPIDs(protectedBundleIDs, moderate: true, excludingPID: excludingPID)
+        return tree.apps.compactMap { app -> KillCandidate? in
             let pid = app.processIdentifier
-            if pid == excludingPID { continue }
-            if let bid = app.bundleIdentifier, bid == ownBundleID { continue }
-            if let bid = app.bundleIdentifier, protectedBundleIDs.contains(bid) {
-                continue
-            }
-
-            let name = app.localizedName ?? app.bundleURL?.lastPathComponent ?? "pid \(pid)"
-            let path = app.executableURL?.path ?? ProcPath.path(for: pid)
-            let comm = (path as NSString?)?.lastPathComponent ?? name
-
-            if DenyList.isDenied(comm: comm, path: path) {
-                continue
-            }
-
-            if let burl = app.bundleURL {
-                if PlistHelpers.isLSUIElement(bundleURL: burl) {
-                    continue
-                }
-            } else if let exec = path, let bundleRoot = PlistHelpers.bundleRoot(fromExecutablePath: exec) {
-                if PlistHelpers.isLSUIElement(bundleURL: bundleRoot) {
-                    continue
-                }
-            }
-
-            out.append(
-                KillCandidate(
-                    id: pid,
-                    name: name,
-                    path: path,
-                    bundleID: app.bundleIdentifier,
-                    reason: "GUI 앱"
-                )
-            )
-        }
-
-        out.sort { $0.pid < $1.pid }
-        return out
+            guard !blocked.contains(pid), let row = tree.rows[pid], let identity = row.identity else { return nil }
+            return KillCandidate(identity: identity, name: app.localizedName ?? row.name, path: row.path,
+                                 bundleID: app.bundleIdentifier, reason: "GUI 앱")
+        }.sorted { $0.pid < $1.pid }
     }
 
     private static func collectUserProcesses(
-        protectedBundleIDs: Set<String>,
-        respectUserAndAgentProtection: Bool,
-        excludingPID: pid_t
-    ) -> [KillCandidate] {
-        let uid = getuid()
-        var rows = parsePS()
-        rows.sort { $0.pid < $1.pid }
-
-        var out: [KillCandidate] = []
-        for row in rows {
-            if row.pid == excludingPID { continue }
-            if row.uid != uid { continue }
-
-            let path = ProcPath.path(for: row.pid) ?? ""
-            let comm = path.isEmpty ? row.comm : (path as NSString).lastPathComponent
-
-            if DenyList.isDenied(comm: comm, path: path.isEmpty ? nil : path) {
-                continue
-            }
-
-            var bundleID: String?
-            if !path.isEmpty, let bundleRoot = PlistHelpers.bundleRoot(fromExecutablePath: path) {
-                if let dict = NSDictionary(contentsOf: bundleRoot.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
-                   let bid = dict["CFBundleIdentifier"] as? String
-                {
-                    bundleID = bid
-                    if respectUserAndAgentProtection {
-                        if protectedBundleIDs.contains(bid) {
-                            continue
-                        }
-                        if PlistHelpers.isLSUIElement(bundleURL: bundleRoot) {
-                            continue
-                        }
-                    }
-                }
-            }
-
-            let displayName: String
-            if let bid = bundleID, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) {
-                displayName = FileManager.default.displayName(atPath: url.path)
-            } else if !comm.isEmpty {
-                displayName = comm
-            } else {
-                displayName = "pid \(row.pid)"
-            }
-
-            out.append(
-                KillCandidate(
-                    id: row.pid,
-                    name: displayName,
-                    path: path.isEmpty ? nil : path,
-                    bundleID: bundleID,
-                    reason: "UID \(uid)"
-                )
-            )
-        }
-
-        return out
+        protectedBundleIDs: Set<String>, respectUserAndAgentProtection: Bool, excludingPID: pid_t
+    ) throws -> [KillCandidate] {
+        let tree = try Tree()
+        let blocked = tree.protectedPIDs(protectedBundleIDs, moderate: respectUserAndAgentProtection, excludingPID: excludingPID)
+        return tree.rows.values.compactMap { row -> KillCandidate? in
+            guard !blocked.contains(row.pid), let identity = row.identity else { return nil }
+            return KillCandidate(identity: identity, name: row.name, path: row.path,
+                                 bundleID: row.root.flatMap(PlistHelpers.bundleIdentifier), reason: "UID \(row.uid)")
+        }.sorted { $0.pid < $1.pid }
     }
 
     private struct PSRow {
@@ -334,27 +265,31 @@ enum ProcessEnumerator {
         let ppid: pid_t
         let uid: uid_t
         let state: String
-        let comm: String
+        let name: String
+        let path: String?
+        let identity: ProcessIdentity?
+        var root: URL? { path.flatMap(PlistHelpers.topLevelApplicationRoot) }
+        var bundles: [URL] { [root, path.flatMap(PlistHelpers.bundleRoot)].compactMap { $0 } }
     }
 
-    private static func parsePS() -> [PSRow] {
+    enum SnapshotError: Error { case invalidOutput, failed(Int32) }
+
+    private static func parsePS() throws -> [PSRow] {
+        var cutoff = timeval()
+        gettimeofday(&cutoff, nil)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
         p.arguments = ["-axo", "pid=,ppid=,uid=,state=,comm="]
         let pipe = Pipe()
         p.standardOutput = pipe
-        p.standardError = Pipe()
-
-        do {
-            try p.run()
-        } catch {
-            return []
-        }
-
+        p.standardError = FileHandle.nullDevice
+        try p.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        guard let s = String(data: data, encoding: .utf8) else { return [] }
+        guard p.terminationReason == .exit, p.terminationStatus == 0 else { throw SnapshotError.failed(p.terminationStatus) }
+        guard let s = String(data: data, encoding: .utf8) else { throw SnapshotError.invalidOutput }
 
+        let uid = getuid()
         var rows: [PSRow] = []
         for line in s.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -365,10 +300,17 @@ enum ProcessEnumerator {
                   let ppid = Int32(parts[1]),
                   let u = UInt32(parts[2])
             else { continue }
-            let state = String(parts[3])
-            let comm = String(parts[4])
-            rows.append(PSRow(pid: pid, ppid: ppid, uid: uid_t(u), state: state, comm: comm))
+            guard pid > 0, u == uid else { continue }
+            // Keep edges even when identity cannot be verified, but never signal such rows.
+            let identity = ProcessIdentity.read(pid).flatMap { value -> ProcessIdentity? in
+                guard value.uid == u, (value.seconds, value.microseconds) < (UInt64(cutoff.tv_sec), UInt64(cutoff.tv_usec)) else { return nil }
+                return value
+            }
+            let path = ProcPath.path(for: pid) ?? (parts[4].hasPrefix("/") ? String(parts[4]) : nil)
+            let name = ((path ?? String(parts[4])) as NSString).lastPathComponent
+            rows.append(PSRow(pid: pid, ppid: ppid, uid: u, state: String(parts[3]), name: name, path: path, identity: identity))
         }
+        guard rows.contains(where: { $0.pid == getpid() }) else { throw SnapshotError.invalidOutput }
         return rows
     }
 }

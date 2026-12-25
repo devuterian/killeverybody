@@ -29,7 +29,7 @@ enum KillEverybodyCLI {
             case "--json":
                 jsonOut = true
             case "--policy":
-                guard let p = argv.first else {
+                guard let p = argv.first, !p.isEmpty, !p.hasPrefix("-"), policyPath == nil else {
                     fputs("killeverybody-cli: --policy needs a path\n", stderr)
                     exit(2)
                 }
@@ -39,7 +39,7 @@ enum KillEverybodyCLI {
                 confirmed = true
             default:
                 fputs("killeverybody-cli: unknown argument \(a)\n", stderr)
-                showHelp = true
+                exit(2)
             }
         }
 
@@ -57,11 +57,13 @@ enum KillEverybodyCLI {
         }
 
         let protected = loadProtectedBundleIDs(policyPath: policyPath)
-        let list = ProcessEnumerator.collectUserKillCandidates(
-            aggressive: aggressive,
-            protectedBundleIDs: protected,
-            excludingPID: getpid()
-        )
+        let list: [KillCandidate]
+        do {
+            list = try ProcessEnumerator.collectUserKillCandidates(aggressive: aggressive, protectedBundleIDs: protected)
+        } catch {
+            fputs("killeverybody-cli: cannot enumerate processes: \(error)\n", stderr)
+            exit(1)
+        }
 
         if jsonOut {
             printJSON(candidates: list, aggressive: aggressive, dryRun: dryRun)
@@ -73,12 +75,12 @@ enum KillEverybodyCLI {
             exit(0)
         }
 
-        let pids = list.map(\.pid)
+        let processes = list.map(\.identity)
         let bundleIDs = Set(list.compactMap(\.bundleID))
         let agentFailures = LaunchAgentSuppressor.bootout(bundleIDs: bundleIDs)
-        let failures = KillExecutor.killLocally(pids: pids)
+        let failures = KillExecutor.killLocally(processes: processes)
         if failures.isEmpty, agentFailures.isEmpty {
-            fputs("killeverybody-cli: SIGKILL sent to \(pids.count) process(es).\n", stderr)
+            fputs("killeverybody-cli: Processed \(processes.count) candidate(s).\n", stderr)
             exit(0)
         }
         for failure in agentFailures {
@@ -94,16 +96,12 @@ enum KillEverybodyCLI {
         var s = MenubarProtectionPresets.bundleIDs
         guard let policyPath else { return s }
         let url = URL(fileURLWithPath: policyPath)
-        guard let data = try? Data(contentsOf: url) else {
-            fputs("killeverybody-cli: cannot read policy file: \(policyPath)\n", stderr)
-            exit(2)
-        }
         do {
-            let doc = try PolicyDocument.decodeDocument(from: data)
+            let doc = try PolicyDocument.read(from: url)
             s.formUnion(doc.exemptBundleIDs)
             s.formUnion(doc.menubarStyleBundleIDs)
         } catch {
-            fputs("killeverybody-cli: invalid policy JSON: \(error)\n", stderr)
+            fputs("killeverybody-cli: invalid policy: \(error.localizedDescription)\n", stderr)
             exit(2)
         }
         return s

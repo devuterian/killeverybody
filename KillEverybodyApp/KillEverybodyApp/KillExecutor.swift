@@ -5,17 +5,19 @@ import Foundation
 enum KillExecutor {
     private static let chunkSize = 80
 
-    static func killLocally(pids: [pid_t]) -> [(pid_t, String)] {
-        send(SIGKILL, to: pids)
+    static func killLocally(processes: [ProcessIdentity]) -> [(pid_t, String)] {
+        send(SIGKILL, to: processes)
     }
 
-    static func resumeLocally(pids: [pid_t]) -> [(pid_t, String)] {
-        send(SIGCONT, to: pids)
+    static func resumeLocally(processes: [ProcessIdentity]) -> [(pid_t, String)] {
+        send(SIGCONT, to: processes)
     }
 
-    private static func send(_ signal: Int32, to pids: [pid_t]) -> [(pid_t, String)] {
+    private static func send(_ signal: Int32, to processes: [ProcessIdentity]) -> [(pid_t, String)] {
         var failures: [(pid_t, String)] = []
-        for pid in pids {
+        for process in processes {
+            let pid = process.pid
+            guard pid > 0, ProcessIdentity.read(pid, requireStopped: signal == SIGCONT) == process else { continue }
             if kill(pid, signal) != 0 {
                 if errno == ESRCH { continue }
                 let err = String(cString: strerror(errno))
@@ -26,24 +28,33 @@ enum KillExecutor {
     }
 
     /// osascript 관리자 권한. 긴 인자는 청크로 나눈다.
-    static func killWithAdmin(pids: [pid_t]) throws {
-        guard !pids.isEmpty else { return }
+    static func killWithAdmin(processes: [ProcessIdentity]) throws {
+        func current(_ item: ProcessIdentity) -> Bool {
+            item.pid > 0 && ProcessIdentity.read(item.pid) == item
+        }
+        guard processes.contains(where: current) else { return }
+        // Do not carry a PID list across the interactive authorization prompt.
+        try runAsAdmin("/usr/bin/true")
+        for chunk in processes.chunked(into: chunkSize) {
+            let live = chunk.filter(current)
+            guard !live.isEmpty else { continue }
+            let args = live.map { String($0.pid) }.joined(separator: " ")
+            do {
+                try runAsAdmin("/bin/kill -9 \(args)")
+            } catch {
+                if live.contains(where: current) { throw error }
+            }
+        }
+    }
 
-        for chunk in pids.chunked(into: chunkSize) {
-            let args = chunk.map { String($0) }.joined(separator: " ")
-            let shell = "/bin/kill -9 \(args)"
-            let escaped = shell.replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-            let source = "do shell script \"\(escaped)\" with administrator privileges"
-            var error: NSDictionary?
-            guard let script = NSAppleScript(source: source) else {
-                throw KillError.scriptCreationFailed
-            }
-            _ = script.executeAndReturnError(&error)
-            if let error, error.count > 0 {
-                let msg = (error[NSAppleScript.errorMessage] as? String) ?? String(describing: error)
-                throw KillError.appleScriptFailed(msg)
-            }
+    private static func runAsAdmin(_ command: String) throws {
+        let source = "do shell script \"\(command)\" with administrator privileges"
+        var error: NSDictionary?
+        guard let script = NSAppleScript(source: source) else { throw KillError.scriptCreationFailed }
+        _ = script.executeAndReturnError(&error)
+        if let error, error.count > 0 {
+            let msg = (error[NSAppleScript.errorMessage] as? String) ?? String(describing: error)
+            throw KillError.appleScriptFailed(msg)
         }
     }
 }

@@ -12,7 +12,7 @@ on:
 
 jobs:
   typecheck:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Build app + CLI (Debug, unsigned, full SPM + embed)
@@ -43,5 +43,5 @@ jobs:
           set -euo pipefail
           CLI="$GITHUB_WORKSPACE/KillEverybodyApp/ci-derived/Build/Products/Debug/killeverybody-cli"
           test -x "$CLI"
-          "$CLI" --dry-run --json | head -c 4000
+          "$CLI" --dry-run --json | jq -e '.dryRun and (.count == (.candidates | length))'
           echo

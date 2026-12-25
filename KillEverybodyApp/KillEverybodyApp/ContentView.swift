@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -12,6 +13,7 @@ struct SettingsRootView: View {
             AdvancedSettingsView()
                 .tabItem { Label(settings.text(.advancedTab), systemImage: "gearshape") }
         }
+        .disabled(settings.isLoadingLoginItems)
         .padding(20)
         .frame(minWidth: 560, minHeight: 460)
     }
@@ -39,7 +41,7 @@ private struct ExceptionAppsView: View {
     @State private var searchText = ""
     @State private var filter = AppListFilter.all
     @State private var isLoading = true
-    @State private var terminatingBundleIDs: Set<String> = []
+    @State private var terminatingPaths: Set<String> = []
 
     private var filteredApplications: [ApplicationInfo] {
         let filtered = applications.filter { app in
@@ -66,7 +68,7 @@ private struct ExceptionAppsView: View {
                     .font(.title2.weight(.semibold))
                 Spacer()
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(settings.format(.protectedCount, settings.exemptBundleIDs.count))
+                    Text(settings.format(.protectedCount, applications.filter(settings.isProtected).count))
                         .foregroundStyle(.secondary)
                     Menu {
                         ForEach(AppListSortOrder.allCases) { order in
@@ -137,12 +139,17 @@ private struct ExceptionAppsView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer()
+                                if let badge = settings.automaticProtection(app) {
+                                    Label(settings.text(badge), systemImage: "shield")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                                 if app.isLoginItem {
                                     Label(settings.text(.loginBadge), systemImage: "power")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
-                                if terminatingBundleIDs.contains(app.bundleID) {
+                                if terminatingPaths.contains(app.id) {
                                     HStack(spacing: 5) {
                                         ProgressView()
                                             .controlSize(.small)
@@ -169,7 +176,7 @@ private struct ExceptionAppsView: View {
                             .disabled(
                                 !app.isRunning
                                     || app.bundleID == Bundle.main.bundleIdentifier
-                                    || terminatingBundleIDs.contains(app.bundleID)
+                                    || terminatingPaths.contains(app.id)
                             )
                         }
                     }
@@ -178,12 +185,25 @@ private struct ExceptionAppsView: View {
             }
             .searchable(text: $searchText, placement: .toolbar, prompt: settings.text(.searchPrompt))
         }
-        .task { refreshApplications(showLoading: true) }
+        .task(id: settings.catalogRevision) {
+            await settings.loginTask?.value
+            guard !Task.isCancelled else { return }
+            refreshApplications(showLoading: applications.isEmpty)
+        }
+        .onReceive(workspaceChanges) { _ in refreshApplications() }
+    }
+
+    private var workspaceChanges: AnyPublisher<Notification, Never> {
+        let center = NSWorkspace.shared.notificationCenter
+        return center.publisher(for: NSWorkspace.didLaunchApplicationNotification)
+            .merge(with: center.publisher(for: NSWorkspace.didTerminateApplicationNotification))
+            .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+            .eraseToAnyPublisher()
     }
 
     private func comesBefore(_ lhs: ApplicationInfo, _ rhs: ApplicationInfo) -> Bool {
-        let lhsProtected = settings.isExempt(lhs.bundleID)
-        let rhsProtected = settings.isExempt(rhs.bundleID)
+        let lhsProtected = settings.isProtected(lhs)
+        let rhsProtected = settings.isProtected(rhs)
         switch settings.appListSortOrder {
         case .protectedFirst where lhsProtected != rhsProtected:
             return lhsProtected
@@ -194,12 +214,17 @@ private struct ExceptionAppsView: View {
         }
     }
 
+    @State private var refreshID = UUID()
+
     private func refreshApplications(showLoading: Bool = false) {
+        let request = UUID()
+        refreshID = request
         if showLoading { isLoading = true }
         let loginIDs = settings.loginItemBundleIDs
         DispatchQueue.global(qos: .userInitiated).async {
             let loaded = ApplicationCatalog.load(loginItemBundleIDs: loginIDs)
             DispatchQueue.main.async {
+                guard request == refreshID else { return }
                 applications = loaded
                 isLoading = false
             }
@@ -207,42 +232,34 @@ private struct ExceptionAppsView: View {
     }
 
     private func forceQuit(_ app: ApplicationInfo) {
-        guard app.isRunning, terminatingBundleIDs.insert(app.bundleID).inserted else { return }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let candidates = ProcessEnumerator.collectApplicationKillCandidates(bundleID: app.bundleID)
-            let agentFailures = LaunchAgentSuppressor.bootout(bundleIDs: [app.bundleID])
-            let failures = KillExecutor.killLocally(pids: candidates.map(\.pid))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                terminatingBundleIDs.remove(app.bundleID)
-                guard !failures.isEmpty || !agentFailures.isEmpty else {
-                    applications = applications.map { item in
-                        guard item.bundleID == app.bundleID else { return item }
-                        return ApplicationInfo(
-                            bundleID: item.bundleID,
-                            name: item.name,
-                            url: item.url,
-                            isRunning: false,
-                            isLoginItem: item.isLoginItem
-                        )
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                        refreshApplications()
-                    }
-                    return
-                }
+        guard app.isRunning, terminatingPaths.insert(app.id).inserted else { return }
+        Task { @MainActor in
+            defer {
+                terminatingPaths.remove(app.id)
                 refreshApplications()
-                let alert = NSAlert()
-                alert.messageText = settings.text(.forceQuitFailed)
-                alert.informativeText = settings.format(
-                    .forceQuitFailureDetail,
-                    app.name,
-                    failures.count,
-                    agentFailures.count
-                )
-                alert.alertStyle = .warning
-                alert.addButton(withTitle: settings.text(.ok))
-                alert.runModal()
             }
+            let detail: String
+            do {
+                let (failed, agents) = try await Task.detached(priority: .userInitiated) {
+                    let candidates = try ProcessEnumerator.collectApplicationKillCandidates(bundleID: app.bundleID, appURL: app.url)
+                    let agents = candidates.isEmpty ? 0 : LaunchAgentSuppressor.bootout(bundleIDs: [app.bundleID], appURL: app.url).count
+                    return (KillExecutor.killLocally(processes: candidates.map(\.identity)).count, agents)
+                }.value
+                try await Task.sleep(nanoseconds: 350_000_000)
+                let running = ApplicationCatalog.runningPaths().contains(app.id)
+                guard running || failed > 0 || agents > 0 else { return }
+                detail = running && failed == 0 && agents == 0
+                    ? settings.format(.stillRunning, app.name)
+                    : settings.format(.forceQuitFailureDetail, app.name, failed, agents)
+            } catch {
+                detail = settings.text(.snapshotFailed)
+            }
+            let alert = NSAlert()
+            alert.messageText = settings.text(.forceQuitFailed)
+            alert.informativeText = detail
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: settings.text(.ok))
+            alert.runModal()
         }
     }
 }
@@ -342,11 +359,18 @@ private struct AdvancedSettingsView: View {
         panel.allowsMultipleSelection = false
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            do {
-                let data = try Data(contentsOf: url)
-                let doc = try PolicyDocument.decodeDocument(from: data)
-                guard doc.formatVersion <= PolicyDocument.currentFormatVersion else {
+            Task { @MainActor in
+                let doc: PolicyDocument
+                do {
+                    doc = try await Task.detached { try PolicyDocument.read(from: url) }.value
+                } catch PolicyDocument.PolicyError.unsupportedVersion {
                     showPolicyAlert(title: settings.text(.newerPolicy), message: settings.text(.updateThenRetry))
+                    return
+                } catch PolicyDocument.PolicyError.tooLarge {
+                    showPolicyAlert(title: settings.text(.readFailed), message: settings.text(.policyLimit))
+                    return
+                } catch {
+                    showPolicyAlert(title: settings.text(.readFailed), message: error.localizedDescription)
                     return
                 }
                 let confirm = NSAlert()
@@ -358,8 +382,6 @@ private struct AdvancedSettingsView: View {
                 if confirm.runModal() == .alertSecondButtonReturn {
                     settings.applyImportedPolicy(doc)
                 }
-            } catch {
-                showPolicyAlert(title: settings.text(.readFailed), message: error.localizedDescription)
             }
         }
     }

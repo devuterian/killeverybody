@@ -10,21 +10,10 @@ permissions:
 
 jobs:
   build-and-release:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: 태그와 앱 버전 확인
-        run: |
-          set -euo pipefail
-          PBX="${GITHUB_WORKSPACE}/KillEverybodyApp/KillEverybodyApp.xcodeproj/project.pbxproj"
-          APP_VERSION=$(grep -m1 'MARKETING_VERSION = ' "${PBX}" | sed 's/.*MARKETING_VERSION = \(.*\);/\1/' | tr -d ' ')
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          if [ "${APP_VERSION}" != "${TAG_VERSION}" ]; then
-            echo "::error::태그 ${GITHUB_REF_NAME}와 앱 버전 ${APP_VERSION}이 다릅니다."
-            exit 1
-          fi
 
       - name: Build app + CLI (Release, unsigned)
         run: |
@@ -61,12 +50,29 @@ jobs:
           echo "APP_PATH=${APP}" >> "${GITHUB_ENV}"
           echo "CLI_PATH=${CLI}" >> "${GITHUB_ENV}"
 
+      - name: Verify built version, build number and release notes
+        run: |
+          set -euo pipefail
+          PLIST="${APP_PATH}/Contents/Info.plist"
+          VERSION=$(plutil -extract CFBundleShortVersionString raw "$PLIST")
+          BUILD=$(plutil -extract CFBundleVersion raw "$PLIST")
+          if [[ -z "$VERSION" || "$GITHUB_REF_NAME" != "v$VERSION" || ! "$BUILD" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Invalid release: tag=$GITHUB_REF_NAME version=$VERSION build=$BUILD"
+            exit 1
+          fi
+          NOTES="${RUNNER_TEMP}/changelog-section.md"
+          awk -v ver="$VERSION" '/^## / { if (p) exit; p=($0 == "## " ver); next } p' CHANGELOG.md > "$NOTES"
+          if ! grep -q '[^[:space:]]' "$NOTES"; then
+            echo "::error::Missing or empty CHANGELOG.md section: $VERSION"
+            exit 1
+          fi
+
       - name: CLI dry-run (release smoke)
         run: |
           set -euo pipefail
-          "${CLI_PATH}" --dry-run --json | head -c 8000
+          "${CLI_PATH}" --dry-run --json | jq -e '.dryRun and (.count == (.candidates | length))'
           echo
-          "${CLI_PATH}" --aggressive --dry-run --json | head -c 4000
+          "${CLI_PATH}" --aggressive --dry-run --json | jq -e '.dryRun and (.count == (.candidates | length))'
           echo
 
       - name: Create DMG
@@ -141,18 +147,12 @@ jobs:
       - name: 릴리즈 노트 조립 (CHANGELOG + 안내)
         run: |
           set -euo pipefail
-          VER="${GITHUB_REF_NAME#v}"
           OUT="${GITHUB_WORKSPACE}/release-notes.md"
           TMP="${RUNNER_TEMP}/changelog-section.md"
-          awk -v ver="$VER" '$0 == "## " ver { p=1; next } /^## / && p { exit } p' CHANGELOG.md > "${TMP}" || true
           {
             echo "### 이번에 바뀐 점"
             echo ""
-            if [ -s "${TMP}" ] && grep -q '^- ' "${TMP}"; then
-              cat "${TMP}"
-            else
-              echo "- (이 태그용 항목이 CHANGELOG에 없어요. [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md)를 봐 주세요.)"
-            fi
+            cat "${TMP}"
             echo ""
             echo "---"
             echo ""

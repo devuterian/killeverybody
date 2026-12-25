@@ -16,12 +16,15 @@ final class SettingsStore: ObservableObject {
         didSet { UserDefaults.standard.set(appListSortOrder.rawValue, forKey: sortOrderKey) }
     }
 
-    @Published var exemptBundleIDs: [String] {
-        didSet { save() }
+    private var exemptIDs = Set<String>()
+    private var menuIDs = Set<String>()
+
+    @Published private(set) var exemptBundleIDs: [String] {
+        didSet { exemptIDs = Set(exemptBundleIDs); save() }
     }
 
-    @Published var menubarStyleBundleIDs: [String] {
-        didSet { save() }
+    @Published private(set) var menubarStyleBundleIDs: [String] {
+        didSet { menuIDs = Set(menubarStyleBundleIDs); save() }
     }
 
     @Published private(set) var loginItemBundleIDs: Set<String>
@@ -30,21 +33,38 @@ final class SettingsStore: ObservableObject {
         let d = UserDefaults.standard
         appLanguage = AppLanguage(rawValue: d.string(forKey: languageKey) ?? "") ?? .korean
         appListSortOrder = AppListSortOrder(rawValue: d.string(forKey: sortOrderKey) ?? "") ?? .protectedFirst
-        var exempt = d.stringArray(forKey: exemptKey) ?? []
-        let loginURLs = LoginItemProvider.applicationURLs()
-        let loginIDs = loginURLs.map(LoginItemProvider.bundleIDs) ?? []
-        if !d.bool(forKey: didSeedLoginItemsKey), loginURLs != nil {
-            exempt = Array(Set(exempt).union(loginIDs)).sorted()
-            d.set(true, forKey: didSeedLoginItemsKey)
-            d.set(exempt, forKey: exemptKey)
+        exemptBundleIDs = PolicyDocument.normalized(d.stringArray(forKey: exemptKey) ?? [])
+        menubarStyleBundleIDs = PolicyDocument.normalized(d.stringArray(forKey: menubarKey) ?? [])
+        loginItemBundleIDs = []
+        exemptIDs = Set(exemptBundleIDs)
+        menuIDs = Set(menubarStyleBundleIDs)
+        loginTask = Task { @MainActor [weak self] in
+            let ids = await Task.detached(priority: .userInitiated) {
+                LoginItemProvider.applicationURLs().map(LoginItemProvider.bundleIDs)
+            }.value
+            guard let self else { return }
+            defer { self.isLoadingLoginItems = false }
+            guard let ids else { return }
+            self.loginItemBundleIDs = ids
+            let defaults = UserDefaults.standard
+            guard !defaults.bool(forKey: self.didSeedLoginItemsKey) else { return }
+            self.exemptBundleIDs = PolicyDocument.normalized(self.exemptBundleIDs + ids.sorted())
+            defaults.set(true, forKey: self.didSeedLoginItemsKey)
         }
-        exemptBundleIDs = exempt
-        loginItemBundleIDs = loginIDs
-        if let m = d.stringArray(forKey: menubarKey), !m.isEmpty {
-            menubarStyleBundleIDs = m
-        } else {
-            menubarStyleBundleIDs = []
-        }
+    }
+
+    @Published private(set) var isLoadingLoginItems = true
+    private(set) var loginTask: Task<Void, Never>?
+    @Published var catalogRevision = 0
+
+    func automaticProtection(_ app: ApplicationInfo) -> AppText? {
+        if menuIDs.contains(app.bundleID) { return .menuProtection }
+        if app.automaticallyProtected || MenubarProtectionPresets.bundleIDs.contains(app.bundleID) { return .autoProtection }
+        return nil
+    }
+
+    func isProtected(_ app: ApplicationInfo) -> Bool {
+        isExempt(app.bundleID) || automaticProtection(app) != nil
     }
 
     func text(_ key: AppText) -> String {
@@ -57,8 +77,7 @@ final class SettingsStore: ObservableObject {
 
     /// 종료에서 제외할 번들 ID (예외 + 사용자 지정 메뉴바 취급 + 내장 프리셋).
     func protectedBundleIDs() -> Set<String> {
-        Set(exemptBundleIDs)
-            .union(menubarStyleBundleIDs)
+        exemptIDs.union(menuIDs)
             .union(MenubarProtectionPresets.bundleIDs)
     }
 
@@ -73,7 +92,7 @@ final class SettingsStore: ObservableObject {
     }
 
     func isExempt(_ id: String) -> Bool {
-        exemptBundleIDs.contains(id)
+        exemptIDs.contains(id)
     }
 
     func setExempt(_ id: String, enabled: Bool) {
@@ -95,6 +114,7 @@ final class SettingsStore: ObservableObject {
     }
 
     func applyImportedPolicy(_ doc: PolicyDocument) {
+        UserDefaults.standard.set(true, forKey: didSeedLoginItemsKey)
         exemptBundleIDs = doc.exemptBundleIDs
         menubarStyleBundleIDs = doc.menubarStyleBundleIDs
     }

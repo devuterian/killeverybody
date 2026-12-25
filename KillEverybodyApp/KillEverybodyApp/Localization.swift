@@ -99,8 +99,13 @@ enum AppText: String {
     case saved = "Saved"
     case saveFailed = "Couldn’t Save"
     case exportFailed = "Couldn’t Export"
-    case newerPolicy = "This policy file is from a newer version."
-    case updateThenRetry = "Update the app, then try again."
+    case menuProtection = "Menu bar protection"
+    case autoProtection = "Auto-protected"
+    case snapshotFailed = "Couldn’t read the process list. Try again."
+    case stillRunning = "%@ is still running. Try again."
+    case policyLimit = "Choose a file no larger than 2 MiB."
+    case newerPolicy = "Unsupported policy version"
+    case updateThenRetry = "Choose a version 1 policy file."
     case overwritePolicy = "Overwrite the current policy?"
     case overwritePolicyDetail = "Your current exceptions will be replaced by the JSON file."
     case cancel = "Cancel"
@@ -167,8 +172,13 @@ private enum AppTranslations {
         .saved: "저장했어요",
         .saveFailed: "저장 실패",
         .exportFailed: "보내기 실패",
-        .newerPolicy: "버전이 더 새 파일이에요",
-        .updateThenRetry: "앱을 업데이트한 뒤 다시 시도해 주세요.",
+        .menuProtection: "메뉴 막대 보호",
+        .autoProtection: "자동 보호",
+        .snapshotFailed: "프로세스 목록을 읽을 수 없습니다. 다시 시도하십시오.",
+        .stillRunning: "%@ 앱이 아직 실행 중입니다. 다시 시도하십시오.",
+        .policyLimit: "2MB 이하인 파일을 선택하십시오.",
+        .newerPolicy: "지원하지 않는 정책 버전",
+        .updateThenRetry: "버전 1 정책 파일을 선택하십시오.",
         .overwritePolicy: "정책을 덮어쓸까요?",
         .overwritePolicyDetail: "지금 목록이 JSON 파일 내용으로 바뀝니다.",
         .cancel: "취소",
@@ -234,8 +244,13 @@ private enum AppTranslations {
         .saved: "保存しました",
         .saveFailed: "保存できませんでした",
         .exportFailed: "書き出せませんでした",
-        .newerPolicy: "新しいバージョンのポリシーファイルです",
-        .updateThenRetry: "アプリをアップデートしてから、もう一度お試しください。",
+        .menuProtection: "メニューバー保護",
+        .autoProtection: "自動保護",
+        .snapshotFailed: "プロセス一覧を読み込めません。もう一度お試しください。",
+        .stillRunning: "%@ はまだ実行中です。もう一度お試しください。",
+        .policyLimit: "2MB以下のファイルを選択してください。",
+        .newerPolicy: "未対応のポリシーバージョン",
+        .updateThenRetry: "バージョン1のポリシーファイルを選択してください。",
         .overwritePolicy: "現在のポリシーを上書きしますか？",
         .overwritePolicyDetail: "現在の例外設定は JSON ファイルの内容に置き換わります。",
         .cancel: "キャンセル",

@@ -3,7 +3,8 @@ import CoreServices
 import Foundation
 
 struct ApplicationInfo: Identifiable, Hashable {
-    var id: String { bundleID }
+    var id: String { url.path }
+    let automaticallyProtected: Bool
     let bundleID: String
     let name: String
     let url: URL
@@ -47,15 +48,16 @@ enum LoginItemProvider {
 }
 
 enum ApplicationCatalog {
-    static func load(loginItemBundleIDs: Set<String>) -> [ApplicationInfo] {
-        let workspace = NSWorkspace.shared
-        let runningRoots = workspace.runningApplications.compactMap { app -> URL? in
-            guard let path = app.executableURL?.path ?? app.bundleURL?.path else { return nil }
-            return PlistHelpers.topLevelApplicationRoot(from: path) ?? app.bundleURL
-        }
-        let runningIDs = Set(runningRoots.compactMap(PlistHelpers.bundleIdentifier))
+    static func runningPaths() -> Set<String> {
+        Set(NSWorkspace.shared.runningApplications.compactMap { app -> String? in
+            guard !app.isTerminated, let path = app.executableURL?.path ?? app.bundleURL?.path else { return nil }
+            return (PlistHelpers.topLevelApplicationRoot(from: path) ?? app.bundleURL)?.resolvingSymlinksInPath().path
+        })
+    }
 
-        var urls = Set(runningRoots)
+    static func load(loginItemBundleIDs: Set<String>) -> [ApplicationInfo] {
+        let running = runningPaths()
+        var urls = Set(running.map { URL(fileURLWithPath: $0, isDirectory: true) })
         let roots = [
             URL(fileURLWithPath: "/Applications", isDirectory: true),
             URL(fileURLWithPath: "/System/Applications", isDirectory: true),
@@ -69,44 +71,30 @@ enum ApplicationCatalog {
                 options: [.skipsHiddenFiles, .skipsPackageDescendants]
             ) else { continue }
             for case let url as URL in enumerator where url.pathExtension.lowercased() == "app" {
-                urls.insert(url)
+                urls.insert(url.resolvingSymlinksInPath())
             }
         }
 
-        var byBundleID: [String: ApplicationInfo] = [:]
+        var byPath: [String: ApplicationInfo] = [:]
         for url in urls {
             guard let bundleID = PlistHelpers.bundleIdentifier(bundleURL: url), !bundleID.isEmpty else { continue }
             let bundle = Bundle(url: url)
             let name = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
                 ?? url.deletingPathExtension().lastPathComponent
-            let info = ApplicationInfo(
+            byPath[url.path] = ApplicationInfo(
+                automaticallyProtected: PlistHelpers.isLSUIElement(bundleURL: url)
+                    || bundleID == Bundle.main.bundleIdentifier
+                    || DenyList.isDenied(comm: bundle?.executableURL?.lastPathComponent ?? name, path: nil),
                 bundleID: bundleID,
                 name: name,
                 url: url,
-                isRunning: runningIDs.contains(bundleID),
+                isRunning: running.contains(url.path),
                 isLoginItem: loginItemBundleIDs.contains(bundleID)
             )
-            if let current = byBundleID[bundleID] {
-                if preferred(url: info.url, over: current.url) {
-                    byBundleID[bundleID] = info
-                }
-            } else {
-                byBundleID[bundleID] = info
-            }
         }
 
-        return byBundleID.values.sorted {
+        return byPath.values.sorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
-    }
-
-    private static func preferred(url: URL, over current: URL) -> Bool {
-        let score: (URL) -> Int = { value in
-            if value.path.hasPrefix("/Applications/") { return 0 }
-            if value.path.hasPrefix(FileManager.default.homeDirectoryForCurrentUser.path + "/Applications/") { return 1 }
-            if value.path.hasPrefix("/System/Applications/") { return 2 }
-            return 3
-        }
-        return score(url) < score(current)
     }
 }
