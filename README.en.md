@@ -8,7 +8,7 @@
 
 [한국어](README.md) | **English** | [日本語](README.ja.md)
 
-This document covers **v3.0.0**.
+This document covers **v3.1.0**.
 
 Inspired by kippler’s Windows utility [AllKill](http://kippler.com/allkill/) (*다죽여*).
 

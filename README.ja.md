@@ -8,7 +8,7 @@
 
 [한국어](README.md) | [English](README.en.md) | **日本語**
 
-このドキュメントは **v3.0.0** に対応しています。
+このドキュメントは **v3.1.0** に対応しています。
 
 キプラー氏の Windows 用ツール [AllKill](http://kippler.com/allkill/)（*다죽여*）に着想を得て作りました。
 

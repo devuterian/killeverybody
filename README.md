@@ -8,7 +8,7 @@
 
 **한국어** | [English](README.en.md) | [日本語](README.ja.md)
 
-현재 문서는 **v3.0.0** 기준입니다.
+현재 문서는 **v3.1.0** 기준입니다.
 
 키플러님의 Windows용 [다죽여](http://kippler.com/allkill/)에서 영감을 받아 만들었어요.
 

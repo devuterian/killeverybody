@@ -2,16 +2,16 @@
 
 ## Snapshot
 
-- **Last updated:** 2026-08-26
+- **Last updated:** 2026-12-25
 - **Overall posture:** `active`
-- **Current focus:** 멈춘 앱 감지·일괄 재개 UX
+- **Current focus:** 3.1.0 안정화·보안 업데이트 및 릴리즈 준비
 - **Highest-priority blocker:** 없음(로컬에서 Xcode 전체 설치·서명은 운영자 환경에 따름)
 - **Next operator decision needed:** (선택) 서명·노타라이즈 재개 시점·denylist 가져오기 필요 여부. Sparkle EdDSA secret은 GitHub에 설정돼 있다.
 - **Related decisions:** `DEC-20260815-001`
 
 ## Current State Summary
 
-`KillEverybodyApp/`의 현재 제품 버전은 **3.0.0(빌드 18)**이다. 종료 후보는 실행 중인 앱과 자식 프로세스로 제한하며, 앱 단위 예외·LSUIElement·메뉴바 프리셋·세션 LaunchAgent 억제를 제공한다. 시작할 때 멈춘 GUI 앱을 찾으면 다 살리기·다 죽이기·설정·취소를 표시하고, 다 살리기는 정지된 앱 프로세스에 `SIGCONT`를 보낸다. 예외 앱 화면은 설치 앱 아이콘·검색·필터·자동 저장·3가지 정렬·단일 앱 우클릭 강제 종료를 지원한다. 한국어·English·日本語를 앱 안에서 직접 고를 수 있고, 권한 창 없는 읽기 전용 API로 로그인 앱을 찾아 첫 실행 기본값으로 쓴다. 정책 JSON, CLI dry-run, Releases 링크와 Sparkle 자동 확인·설치도 유지한다.
+`KillEverybodyApp/`의 현재 제품 버전은 **3.1.0(빌드 19)**이다. 종료 후보는 실행 중인 앱과 자식 프로세스로 제한하며, 앱 단위 예외(다른 앱의 자식으로 실행된 보호 앱 하위 트리 포함)·LSUIElement·메뉴바 프리셋·세션 LaunchAgent 억제를 제공한다. 시작할 때 멈춘 GUI 앱을 찾으면 다 살리기·다 죽이기·설정·취소를 표시하고, 다 살리기는 셸 작업을 제외한 정지 앱 프로세스에 `SIGCONT`를 보낸다. 예외 앱 화면은 설치 앱 아이콘·검색·필터·자동 저장·3가지 정렬·자동 보호 배지·실시간 목록 갱신·경로 단위 우클릭 강제 종료를 지원한다. 한국어·English·日本語를 앱 안에서 직접 고를 수 있고, 권한 창 없는 읽기 전용 API로 로그인 앱을 비동기 조회해 첫 실행 기본값으로 쓴다. 정책 JSON(버전 검증·정규화·2MB 제한), CLI dry-run, Releases 링크와 Sparkle 2.11.1 자동 확인·설치도 유지한다.
 
 ## Active Phases Or Tracks
 
@@ -20,7 +20,7 @@
 - **Goal:** 앱 중심 두 종료 모드·예외 앱 목록·재실행 억제 구현
 - **Status:** `done`
 - **Why this matters now:** 저장소 공개 전 최소 사용 가능 제품
-- **Current work:** 3.0.0 앱·CLI Release 클린 빌드, 정책 dry-run, 격리 LaunchAgent, 권한 없는 실행, Sparkle appcast 생성 검증 완료
+- **Current work:** 3.1.0(빌드 19) 앱·CLI Release 클린 빌드, Sparkle 2.11.1 임베드, 17건 버그 수정, 로컬 DMG 조립 및 dry-run 스모크 검증 완료
 - **Exit criteria:** 소스·프로젝트·한국어 README 존재
 - **Dependencies:** macOS 13+, Xcode(권장)
 - **Risks:** 잘못된 범위 선택 시 데이터 손실
@@ -38,6 +38,11 @@
 - **Related ids:** —
 
 ## Recent Changes To Project Reality
+
+- **2026-12-25**
+  - **Change:** Sparkle 2.11.1 보안 업데이트, 보호 앱 하위 트리 보존·PID 재사용/정지 상태 재검증·셸 작업 제외·경로별 단일 종료·LaunchAgent 등록 확인·UI 실시간 갱신·정책 검증/정규화·`ps` 오류 전파·CI `macos-15` 및 릴리즈 검증 강화를 반영하고 3.1.0(빌드 19) 릴리즈 준비.
+  - **Why it matters:** 오종료·오재개·실패 오보고 위험을 줄이고 GitHub Actions 릴리즈 파이프라인과 Sparkle 보안 패치를 최신 상태로 유지함.
+  - **Related ids:** `LOG-20260815-001`
 
 - **2026-08-26**
   - **Change:** 멈춘 GUI 앱을 감지하는 조건부 메인 경고창과 `SIGCONT` 일괄 재개를 추가하고, 메인 버튼의 설정·취소 문구를 세 언어로 통일.
