@@ -1,20 +1,36 @@
 name: Swift smoke check
 
 on:
+  workflow_dispatch:
   push:
+    tags-ignore: ["**"]
     paths:
       - "KillEverybodyApp/**"
       - "scripts/smoke-check.sh"
+      - "scripts/embed-sparkle-framework.sh"
+      - ".github/workflows/swift-smoke-check.yml"
   pull_request:
     paths:
       - "KillEverybodyApp/**"
       - "scripts/smoke-check.sh"
+      - "scripts/embed-sparkle-framework.sh"
+      - ".github/workflows/swift-smoke-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   typecheck:
-    runs-on: macos-15
+    runs-on: macos-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - name: Check Swift types and update settings
+        run: scripts/smoke-check.sh
       - name: Build app + CLI (Debug, unsigned, full SPM + embed)
         run: |
           set -euo pipefail
