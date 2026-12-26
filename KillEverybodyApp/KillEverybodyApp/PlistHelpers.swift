@@ -10,29 +10,24 @@ enum PlistHelpers {
         return false
     }
 
-    /// 실행 파일 경로에서 .app 번들 루트를 찾는다.
-    static func bundleRoot(fromExecutablePath path: String) -> URL? {
+    /// 보호 여부를 확인할 때 바깥 앱과 가장 안쪽 헬퍼를 한 번에 찾는다.
+    static func applicationRoots(from path: String) -> (outermost: URL?, innermost: URL?) {
         var url = URL(fileURLWithPath: path)
+        var outermost: URL?
+        var innermost: URL?
         while url.path != "/" {
             if url.pathExtension.lowercased() == "app" {
-                return url
+                if innermost == nil { innermost = url }
+                outermost = url
             }
             url.deleteLastPathComponent()
         }
-        return nil
+        return (outermost, innermost)
     }
 
     /// 실행 파일이 Helper.app 안에 있어도 가장 바깥쪽 앱 번들을 반환한다.
     static func topLevelApplicationRoot(from path: String) -> URL? {
-        var url = URL(fileURLWithPath: path)
-        var result: URL?
-        while url.path != "/" {
-            if url.pathExtension.lowercased() == "app" {
-                result = url
-            }
-            url.deleteLastPathComponent()
-        }
-        return result
+        applicationRoots(from: path).outermost
     }
 
     static func bundleIdentifier(bundleURL: URL) -> String? {

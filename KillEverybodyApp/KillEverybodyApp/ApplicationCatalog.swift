@@ -63,11 +63,10 @@ enum ApplicationCatalog {
             URL(fileURLWithPath: "/System/Applications", isDirectory: true),
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true),
         ]
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isApplicationKey]
         for root in roots where FileManager.default.fileExists(atPath: root.path) {
             guard let enumerator = FileManager.default.enumerator(
                 at: root,
-                includingPropertiesForKeys: keys,
+                includingPropertiesForKeys: [],
                 options: [.skipsHiddenFiles, .skipsPackageDescendants]
             ) else { continue }
             for case let url as URL in enumerator where url.pathExtension.lowercased() == "app" {

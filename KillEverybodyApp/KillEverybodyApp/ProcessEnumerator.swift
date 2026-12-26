@@ -269,7 +269,11 @@ enum ProcessEnumerator {
         let path: String?
         let identity: ProcessIdentity?
         var root: URL? { path.flatMap(PlistHelpers.topLevelApplicationRoot) }
-        var bundles: [URL] { [root, path.flatMap(PlistHelpers.bundleRoot)].compactMap { $0 } }
+        var bundles: [URL] {
+            guard let path else { return [] }
+            let roots = PlistHelpers.applicationRoots(from: path)
+            return [roots.outermost, roots.innermost].compactMap { $0 }
+        }
     }
 
     enum SnapshotError: Error { case invalidOutput, failed(Int32) }
@@ -283,9 +287,12 @@ enum ProcessEnumerator {
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
+        // Avoid waitUntilExit's run-loop delay on the CLI main thread. Drain stdout before waiting.
+        let exited = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in exited.signal() }
         try p.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         guard p.terminationReason == .exit, p.terminationStatus == 0 else { throw SnapshotError.failed(p.terminationStatus) }
         guard let s = String(data: data, encoding: .utf8) else { throw SnapshotError.invalidOutput }
 
