@@ -13,8 +13,13 @@ enum KillEverybodyCLI {
         var showHelp = false
 
         var argv = Array(CommandLine.arguments.dropFirst())
+        let checkPolicy = argv.contains("--check-policy")
         while !argv.isEmpty {
             let a = argv.removeFirst()
+            if checkPolicy && !["--check-policy", "--json", "--help", "-h"].contains(a) {
+                fputs("killeverybody-cli: use --check-policy PATH with only the optional --json flag\n", stderr)
+                exit(2)
+            }
             switch a {
             case "--help", "-h":
                 showHelp = true
@@ -28,9 +33,9 @@ enum KillEverybodyCLI {
                 dryRun = true
             case "--json":
                 jsonOut = true
-            case "--policy":
+            case "--policy", "--check-policy":
                 guard let p = argv.first, !p.isEmpty, !p.hasPrefix("-"), policyPath == nil else {
-                    fputs("killeverybody-cli: --policy needs a path\n", stderr)
+                    fputs("killeverybody-cli: \(a) needs a path\n", stderr)
                     exit(2)
                 }
                 argv.removeFirst()
@@ -56,7 +61,16 @@ enum KillEverybodyCLI {
             exit(2)
         }
 
-        let protected = loadProtectedBundleIDs(policyPath: policyPath)
+        var protected = MenubarProtectionPresets.bundleIDs
+        if let policyPath {
+            let policy = loadPolicy(policyPath)
+            protected.formUnion(policy.exemptBundleIDs)
+            protected.formUnion(policy.menubarStyleBundleIDs)
+            if checkPolicy {
+                printPolicyCheck(policy, protected: protected, json: jsonOut)
+                return
+            }
+        }
         let list: [KillCandidate]
         do {
             list = try ProcessEnumerator.collectUserKillCandidates(aggressive: aggressive, protectedBundleIDs: protected)
@@ -92,19 +106,43 @@ enum KillEverybodyCLI {
         exit(1)
     }
 
-    private static func loadProtectedBundleIDs(policyPath: String?) -> Set<String> {
-        var s = MenubarProtectionPresets.bundleIDs
-        guard let policyPath else { return s }
-        let url = URL(fileURLWithPath: policyPath)
+    private static func loadPolicy(_ path: String) -> PolicyDocument {
         do {
-            let doc = try PolicyDocument.read(from: url)
-            s.formUnion(doc.exemptBundleIDs)
-            s.formUnion(doc.menubarStyleBundleIDs)
+            return try PolicyDocument.read(from: URL(fileURLWithPath: path))
         } catch {
             fputs("killeverybody-cli: invalid policy: \(error.localizedDescription)\n", stderr)
             exit(2)
         }
-        return s
+    }
+
+    private static func printPolicyCheck(_ policy: PolicyDocument, protected: Set<String>, json: Bool) {
+        struct Rule: Encodable {
+            let bundleID: String
+            let sources: [String]
+        }
+        struct Preview: Encodable {
+            let formatVersion: Int
+            let mode = "moderate"
+            let rules: [Rule]
+        }
+        let exemptions = Set(policy.exemptBundleIDs)
+        let menu = Set(policy.menubarStyleBundleIDs)
+        let rules = protected.sorted().map { id in
+            var sources: [String] = []
+            if exemptions.contains(id) { sources.append("exempt") }
+            if menu.contains(id) { sources.append("menubar") }
+            if MenubarProtectionPresets.bundleIDs.contains(id) { sources.append("preset") }
+            return Rule(bundleID: id, sources: sources)
+        }
+        if json {
+            printJSON(Preview(formatVersion: policy.formatVersion, rules: rules))
+        } else {
+            print("Valid policy (version \(policy.formatVersion)). Moderate mode only.")
+            print("Bundle ID rules: \(rules.count) (including presets)")
+            for rule in rules {
+                print("\(rule.bundleID.debugDescription)\t\(rule.sources.joined(separator: ", "))")
+            }
+        }
     }
 
     private static func printText(candidates: [KillCandidate], aggressive: Bool, dryRun: Bool) {
@@ -143,6 +181,10 @@ enum KillEverybodyCLI {
             count: candidates.count,
             candidates: rows
         )
+        printJSON(payload)
+    }
+
+    private static func printJSON(_ payload: some Encodable) {
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         if let data = try? enc.encode(payload), let s = String(data: data, encoding: .utf8) {
@@ -157,6 +199,7 @@ enum KillEverybodyCLI {
 
             Usage:
               killeverybody-cli [options]
+              killeverybody-cli --check-policy PATH [--json]
 
             Options:
               -m, --moderate     Moderate mode: exempt bundles + LSUIElement + menubar presets (default)
@@ -165,6 +208,8 @@ enum KillEverybodyCLI {
                   --execute      Boot out matching session agents, then send SIGKILL (requires --yes)
                   --yes          Confirm execute
                   --policy PATH  Merge exempt + menubar bundle IDs from policy JSON (app export format)
+                  --check-policy PATH
+                                 Validate policy and list moderate bundle ID rules without scanning processes
                   --json         JSON output (still obeys dry-run / execute)
               -h, --help         This message
 

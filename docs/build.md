@@ -44,6 +44,21 @@ xcodebuild -scheme KillEverybodyCLI -configuration Debug build CODE_SIGNING_ALLO
 
 `--help`에 전체 옵션이 있습니다.
 
+### 정책 파일만 확인하기
+
+```bash
+/path/to/killeverybody-cli --check-policy ./policy.json
+/path/to/killeverybody-cli --check-policy ./policy.json --json
+```
+
+`--check-policy`는 실행 중인 앱을 조회하거나 종료하지 않습니다. 정책 파일을 읽고 **적당히 죽이기**에 적용할 번들 ID를 한 줄씩 보여 줍니다. 앞뒤 공백과 중복을 제거하고, 같은 ID에 해당하는 출처를 모두 표시합니다. `exempt`는 예외 앱, `menubar`는 메뉴바로 지정한 앱, `preset`은 기본 보호 목록입니다.
+
+JSON의 `rules`에는 각 `bundleID`와 `sources`가 들어 있습니다. 파일 형식이나 버전이 맞지 않거나 2 MiB를 넘으면 종료 코드 2를 반환합니다. 다른 실행 옵션과 함께 쓸 수 없습니다.
+
+설치 여부나 실제 보호 상태는 검사하지 않습니다. 시스템 보호 목록, LSUIElement, 상위 앱의 보호까지 반영한 종료 후보는 `--policy ./policy.json --dry-run`으로 확인합니다.
+
+저장소 루트에서 `python3 scripts/test-cli-policy.py /path/to/killeverybody-cli`를 실행하면 정책 검사를 자동으로 테스트합니다.
+
 ## 타입 검사만 (Xcode 없이 시도)
 
 ```bash
