@@ -274,6 +274,13 @@ enum ProcessEnumerator {
 
     enum SnapshotError: Error { case invalidOutput, failed(Int32) }
 
+    static func command(_ column: Substring, executablePath: String?) -> (name: String, path: String?) {
+        // maxSplits leaves the state column's padding before comm.
+        let comm = column.drop(while: \.isWhitespace)
+        let path = executablePath ?? (comm.hasPrefix("/") ? String(comm) : nil)
+        return (((path ?? String(comm)) as NSString).lastPathComponent, path)
+    }
+
     private static func parsePS() throws -> [PSRow] {
         var cutoff = timeval()
         gettimeofday(&cutoff, nil)
@@ -306,8 +313,7 @@ enum ProcessEnumerator {
                 guard value.uid == u, (value.seconds, value.microseconds) < (UInt64(cutoff.tv_sec), UInt64(cutoff.tv_usec)) else { return nil }
                 return value
             }
-            let path = ProcPath.path(for: pid) ?? (parts[4].hasPrefix("/") ? String(parts[4]) : nil)
-            let name = ((path ?? String(parts[4])) as NSString).lastPathComponent
+            let (name, path) = command(parts[4], executablePath: ProcPath.path(for: pid))
             rows.append(PSRow(pid: pid, ppid: ppid, uid: u, state: String(parts[3]), name: name, path: path, identity: identity))
         }
         guard rows.contains(where: { $0.pid == getpid() }) else { throw SnapshotError.invalidOutput }

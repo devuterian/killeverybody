@@ -79,8 +79,11 @@ enum ApplicationCatalog {
         for url in urls {
             guard let bundleID = PlistHelpers.bundleIdentifier(bundleURL: url), !bundleID.isEmpty else { continue }
             let bundle = Bundle(url: url)
-            let name = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                ?? url.deletingPathExtension().lastPathComponent
+            let displayName = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            // Some system apps supply only a direction mark as their display name.
+            let name = displayName.flatMap {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)).isEmpty ? nil : $0
+            } ?? url.deletingPathExtension().lastPathComponent
             byPath[url.path] = ApplicationInfo(
                 automaticallyProtected: PlistHelpers.isLSUIElement(bundleURL: url)
                     || bundleID == Bundle.main.bundleIdentifier

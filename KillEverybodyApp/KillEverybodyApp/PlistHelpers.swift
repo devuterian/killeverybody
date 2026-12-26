@@ -7,6 +7,10 @@ enum PlistHelpers {
         guard let dict = NSDictionary(contentsOf: plist) as? [String: Any] else { return false }
         if let v = dict["LSUIElement"] as? Bool { return v }
         if let n = dict["LSUIElement"] as? NSNumber { return n.boolValue }
+        // Some older apps store this flag as a string in Info.plist.
+        if let text = dict["LSUIElement"] as? String {
+            return ["1", "true", "yes"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
         return false
     }
 
