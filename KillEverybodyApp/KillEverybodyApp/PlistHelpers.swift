@@ -16,7 +16,7 @@ enum PlistHelpers {
 
     /// 보호 여부를 확인할 때 바깥 앱과 가장 안쪽 헬퍼를 한 번에 찾는다.
     static func applicationRoots(from path: String) -> (outermost: URL?, innermost: URL?) {
-        var url = URL(fileURLWithPath: path)
+        var url = URL(fileURLWithPath: path).standardizedFileURL
         var outermost: URL?
         var innermost: URL?
         while url.path != "/" {
@@ -24,7 +24,9 @@ enum PlistHelpers {
                 if innermost == nil { innermost = url }
                 outermost = url
             }
-            url.deleteLastPathComponent()
+            let parent = url.deletingLastPathComponent()
+            guard parent.path != url.path else { break }
+            url = parent
         }
         return (outermost, innermost)
     }

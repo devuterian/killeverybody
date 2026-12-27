@@ -2,12 +2,14 @@
 // mkdir -p build
 // xcrun swiftc scripts/regression-check.swift KillEverybodyApp/KillEverybodyApp/{DenyList,PlistHelpers,ProcessEnumerator,LaunchAgentSuppressor,PolicyDocument}.swift -o build/regression-check
 // ./build/regression-check
+import Darwin
 import Foundation
 
 @main
 enum RegressionCheck {
     static func main() throws {
         try checkMenuAgent()
+        try checkApplicationRoots()
         checkProcessPaths()
         try checkPolicyExport()
         print("regression-check: OK")
@@ -26,6 +28,29 @@ enum RegressionCheck {
             )
             try data.write(to: contents.appendingPathComponent("Info.plist"))
             precondition(PlistHelpers.isLSUIElement(bundleURL: root) == expected, "LSUIElement \(value)")
+        }
+    }
+
+    static func checkApplicationRoots() throws {
+        // Bound the check if deleting a trailing ".." stops making progress again.
+        alarm(5)
+        defer { alarm(0) }
+        let normalized = PlistHelpers.applicationRoots(from: "/a.app/../c.app/foo")
+        precondition(normalized.outermost?.path == "/c.app" && normalized.innermost?.path == "/c.app")
+        precondition(PlistHelpers.topLevelApplicationRoot(from: "/a.app/../../bin/sh") == nil)
+
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let outer = root.appendingPathComponent("Outer.app")
+        let helper = outer.appendingPathComponent("Contents/Helper.APP")
+        try fm.createDirectory(at: helper, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let link = root.appendingPathComponent("Alias.app")
+        try fm.createSymbolicLink(at: link, withDestinationURL: outer)
+        for app in [outer, link] {
+            let roots = PlistHelpers.applicationRoots(from: app.path + "/Contents/Helper.APP/Contents/MacOS/tool")
+            precondition(roots.outermost?.resolvingSymlinksInPath().path == outer.resolvingSymlinksInPath().path)
+            precondition(roots.innermost?.resolvingSymlinksInPath().path == helper.resolvingSymlinksInPath().path)
         }
     }
 
