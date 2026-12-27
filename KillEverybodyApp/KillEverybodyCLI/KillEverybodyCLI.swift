@@ -12,10 +12,18 @@ enum KillEverybodyCLI {
         var confirmed = false
         var showHelp = false
 
-        var argv = Array(CommandLine.arguments.dropFirst())
-        let checkPolicy = argv.contains("--check-policy")
-        while !argv.isEmpty {
-            let a = argv.removeFirst()
+        var argv = CommandLine.arguments.dropFirst()
+        let flags = Set(argv)
+        if flags.contains("--dry-run") && flags.contains("--execute") {
+            fputs("killeverybody-cli: --dry-run and --execute cannot be combined\n", stderr)
+            exit(2)
+        }
+        if !flags.isDisjoint(with: ["-m", "--moderate"]) && !flags.isDisjoint(with: ["-a", "--aggressive"]) {
+            fputs("killeverybody-cli: --moderate and --aggressive cannot be combined\n", stderr)
+            exit(2)
+        }
+        let checkPolicy = flags.contains("--check-policy")
+        while let a = argv.popFirst() {
             if checkPolicy && !["--check-policy", "--json", "--help", "-h"].contains(a) {
                 fputs("killeverybody-cli: use --check-policy PATH with only the optional --json flag\n", stderr)
                 exit(2)
@@ -34,11 +42,10 @@ enum KillEverybodyCLI {
             case "--json":
                 jsonOut = true
             case "--policy", "--check-policy":
-                guard let p = argv.first, !p.isEmpty, !p.hasPrefix("-"), policyPath == nil else {
+                guard let p = argv.popFirst(), !p.isEmpty, !p.hasPrefix("-"), policyPath == nil else {
                     fputs("killeverybody-cli: \(a) needs a path\n", stderr)
                     exit(2)
                 }
-                argv.removeFirst()
                 policyPath = p
             case "--yes":
                 confirmed = true
@@ -91,7 +98,9 @@ enum KillEverybodyCLI {
 
         let processes = list.map(\.identity)
         let bundleIDs = Set(list.compactMap(\.bundleID))
-        let agentFailures = LaunchAgentSuppressor.bootout(bundleIDs: bundleIDs)
+        let agentFailures = LaunchAgentSuppressor.bootout(
+            bundleIDs: bundleIDs, protectedBundleIDs: aggressive ? nil : protected
+        )
         let failures = KillExecutor.killLocally(processes: processes)
         if failures.isEmpty, agentFailures.isEmpty {
             fputs("killeverybody-cli: Processed \(processes.count) candidate(s).\n", stderr)

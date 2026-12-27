@@ -14,26 +14,29 @@ enum PlistHelpers {
         return false
     }
 
-    /// 보호 여부를 확인할 때 바깥 앱과 가장 안쪽 헬퍼를 한 번에 찾는다.
-    static func applicationRoots(from path: String) -> (outermost: URL?, innermost: URL?) {
+    static func isProtected(bundleURL: URL, bundleIDs: Set<String>) -> Bool {
+        bundleIdentifier(bundleURL: bundleURL).map(bundleIDs.contains) == true
+            || isLSUIElement(bundleURL: bundleURL)
+    }
+
+    /// 실행 파일에서 바깥 앱까지 중간에 있는 앱도 모두 보호 판정에 포함한다.
+    static func applicationRoots(from path: String) -> [URL] {
         var url = URL(fileURLWithPath: path).standardizedFileURL
-        var outermost: URL?
-        var innermost: URL?
+        var roots: [URL] = []
         while url.path != "/" {
             if url.pathExtension.lowercased() == "app" {
-                if innermost == nil { innermost = url }
-                outermost = url
+                roots.append(url)
             }
             let parent = url.deletingLastPathComponent()
             guard parent.path != url.path else { break }
             url = parent
         }
-        return (outermost, innermost)
+        return roots
     }
 
     /// 실행 파일이 Helper.app 안에 있어도 가장 바깥쪽 앱 번들을 반환한다.
     static func topLevelApplicationRoot(from path: String) -> URL? {
-        applicationRoots(from: path).outermost
+        applicationRoots(from: path).last
     }
 
     static func bundleIdentifier(bundleURL: URL) -> String? {

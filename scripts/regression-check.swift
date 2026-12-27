@@ -10,6 +10,8 @@ enum RegressionCheck {
     static func main() throws {
         try checkMenuAgent()
         try checkApplicationRoots()
+        try checkAgentProtection()
+        try checkTargetIdentity()
         checkProcessPaths()
         try checkPolicyExport()
         print("regression-check: OK")
@@ -36,7 +38,7 @@ enum RegressionCheck {
         alarm(5)
         defer { alarm(0) }
         let normalized = PlistHelpers.applicationRoots(from: "/a.app/../c.app/foo")
-        precondition(normalized.outermost?.path == "/c.app" && normalized.innermost?.path == "/c.app")
+        precondition(normalized.map(\.path) == ["/c.app"])
         precondition(PlistHelpers.topLevelApplicationRoot(from: "/a.app/../../bin/sh") == nil)
 
         let fm = FileManager.default
@@ -49,9 +51,57 @@ enum RegressionCheck {
         try fm.createSymbolicLink(at: link, withDestinationURL: outer)
         for app in [outer, link] {
             let roots = PlistHelpers.applicationRoots(from: app.path + "/Contents/Helper.APP/Contents/MacOS/tool")
-            precondition(roots.outermost?.resolvingSymlinksInPath().path == outer.resolvingSymlinksInPath().path)
-            precondition(roots.innermost?.resolvingSymlinksInPath().path == helper.resolvingSymlinksInPath().path)
+            precondition(roots.last?.resolvingSymlinksInPath().path == outer.resolvingSymlinksInPath().path)
+            precondition(roots.first?.resolvingSymlinksInPath().path == helper.resolvingSymlinksInPath().path)
         }
+    }
+
+    static func checkAgentProtection() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".app")
+        let middle = root.appendingPathComponent("Contents/Menu.app")
+        let inner = middle.appendingPathComponent("Contents/Helper.app")
+        let executable = inner.appendingPathComponent("Contents/MacOS/tool")
+        try fm.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try Data().write(to: executable)
+        let menuID = "org.example.Menu"
+        let plist = middle.appendingPathComponent("Contents/Info.plist")
+        func writeMenu(_ agent: Bool) throws {
+            let data = try PropertyListSerialization.data(
+                fromPropertyList: ["CFBundleIdentifier": menuID, "LSUIElement": agent], format: .xml, options: 0
+            )
+            try data.write(to: plist)
+        }
+        try writeMenu(false)
+        let roots = PlistHelpers.applicationRoots(from: executable.path)
+        precondition(roots.map(\.path) == [inner.path, middle.path, root.path])
+        precondition(roots.contains { PlistHelpers.isProtected(bundleURL: $0, bundleIDs: [menuID]) })
+
+        func relevant(_ url: URL, _ ids: Set<String>?) -> Bool {
+            LaunchAgentSuppressor.isRelevant(["RunAtLoad": true], program: url.path, root: root, protectedBundleIDs: ids)
+        }
+        precondition(relevant(executable, []))
+        precondition(!relevant(executable, [menuID]))
+        try writeMenu(true)
+        precondition(!relevant(executable, []))
+        precondition(relevant(executable, nil))
+        let alias = root.appendingPathComponent("Contents/alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: executable)
+        precondition(!relevant(alias, []))
+        precondition(!relevant(root.appendingPathComponent("Contents/MacOS/Dock"), nil))
+        precondition(!relevant(root.appendingPathComponent("Contents/../outside"), nil))
+    }
+
+    static func checkTargetIdentity() throws {
+        // Read only. A headless session may have no eligible application.
+        let rows = try ProcessEnumerator.collectUserKillCandidates(aggressive: true, protectedBundleIDs: [])
+        guard let app = rows.compactMap({ $0.path.flatMap(PlistHelpers.topLevelApplicationRoot) })
+            .first(where: { PlistHelpers.bundleIdentifier(bundleURL: $0) != nil }) else { return }
+        let staleSelection = try ProcessEnumerator.collectApplicationKillCandidates(
+            bundleID: "org.example." + UUID().uuidString, appURL: app
+        )
+        precondition(staleSelection.isEmpty)
     }
 
     static func checkProcessPaths() {

@@ -169,12 +169,12 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
                 protectedBundleIDs: protected
             ) else { self.reportSnapshotFailure(); return }
             DispatchQueue.main.async {
-                self.presentAfterEnumerate(list: list)
+                self.presentAfterEnumerate(list: list, protectedBundleIDs: aggressive ? nil : protected)
             }
         }
     }
 
-    private func presentAfterEnumerate(list: [KillCandidate]) {
+    private func presentAfterEnumerate(list: [KillCandidate], protectedBundleIDs: Set<String>?) {
         NSApp.activate(ignoringOtherApps: true)
 
         if list.isEmpty {
@@ -185,7 +185,9 @@ final class KillModalFlow: NSObject, NSWindowDelegate {
         let processes = list.map(\.identity)
         let bundleIDs = Set(list.compactMap(\.bundleID))
         DispatchQueue.global(qos: .userInitiated).async {
-            let agentFailures = LaunchAgentSuppressor.bootout(bundleIDs: bundleIDs)
+            let agentFailures = LaunchAgentSuppressor.bootout(
+                bundleIDs: bundleIDs, protectedBundleIDs: protectedBundleIDs
+            )
             let failures = KillExecutor.killLocally(processes: processes)
             let failedIDs = Set(failures.map(\.0))
             let summary = KillResultSummary(

@@ -9,7 +9,10 @@ enum LaunchAgentSuppressor {
 
     /// 선택된 앱을 KeepAlive하는 서드파티 LaunchAgent를 현재 GUI 세션에서만 내린다.
     /// plist나 로그인 항목 자체는 바꾸지 않으므로 다음 로그인 때 원래대로 다시 올라온다.
-    static func bootout(bundleIDs: Set<String>, appURL: URL? = nil) -> [Failure] {
+    /// 단일 앱·강한 모드는 nil, 일반 모드는 비어 있어도 보호 목록을 전달한다.
+    static func bootout(
+        bundleIDs: Set<String>, appURL: URL? = nil, protectedBundleIDs: Set<String>? = nil
+    ) -> [Failure] {
         guard !bundleIDs.isEmpty else { return [] }
         let directories = [
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents"),
@@ -30,7 +33,7 @@ enum LaunchAgentSuppressor {
                       program.hasPrefix("/"),
                       let appRoot = PlistHelpers.topLevelApplicationRoot(from: program),
                       appURL == nil || appRoot.resolvingSymlinksInPath().path == appURL?.resolvingSymlinksInPath().path,
-                      isRelevant(plist, program: program, root: appRoot),
+                      isRelevant(plist, program: program, root: appRoot, protectedBundleIDs: protectedBundleIDs),
                       let bundleID = PlistHelpers.bundleIdentifier(bundleURL: appRoot),
                       !bundleID.hasPrefix("com.apple."), bundleIDs.contains(bundleID)
                 else { continue }
@@ -48,9 +51,16 @@ enum LaunchAgentSuppressor {
         return (plist["ProgramArguments"] as? [String])?.first
     }
 
-    private static func isRelevant(_ plist: [String: Any], program: String, root: URL) -> Bool {
+    static func isRelevant(
+        _ plist: [String: Any], program: String, root: URL, protectedBundleIDs: Set<String>?
+    ) -> Bool {
         let executable = URL(fileURLWithPath: program).resolvingSymlinksInPath()
-        guard executable.path.hasPrefix(root.resolvingSymlinksInPath().path + "/Contents/") else { return false }
+        guard executable.path.hasPrefix(root.resolvingSymlinksInPath().path + "/Contents/"),
+              !DenyList.isDenied(comm: executable.lastPathComponent, path: program) else { return false }
+        // A selected app can host an independently protected login helper.
+        if let ids = protectedBundleIDs, PlistHelpers.applicationRoots(from: executable.path).contains(where: {
+            PlistHelpers.isProtected(bundleURL: $0, bundleIDs: ids)
+        }) { return false }
         let keepAlive = plist["KeepAlive"] as? [String: Any]
         return plist["RunAtLoad"] as? Bool == true || plist["KeepAlive"] as? Bool == true
             || keepAlive?.isEmpty == false || FileManager.default.isExecutableFile(atPath: executable.path)

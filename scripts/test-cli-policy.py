@@ -38,6 +38,9 @@ with tempfile.TemporaryDirectory() as folder:
     assert path.read_text() == original
 
     # Never combine execution with confirmation, even if argument handling regresses.
+    for args in (("--execute", "--dry-run"), ("--dry-run", "--execute"),
+                 ("-m", "--aggressive"), ("-a", "--moderate")):
+        run(*args, status=2)
     for flag in ("--execute", "--yes", "-a", "--dry-run"):
         run(flag, *check, status=2)
         run(*check, flag, status=2)

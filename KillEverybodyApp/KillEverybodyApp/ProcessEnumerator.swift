@@ -98,8 +98,7 @@ enum ProcessEnumerator {
             var cache: [URL: Bool] = [:]
             func protected(_ url: URL) -> Bool {
                 if let cached = cache[url] { return cached }
-                let result = PlistHelpers.bundleIdentifier(bundleURL: url).map(ids.contains) == true
-                    || PlistHelpers.isLSUIElement(bundleURL: url)
+                let result = PlistHelpers.isProtected(bundleURL: url, bundleIDs: ids)
                 cache[url] = result
                 return result
             }
@@ -112,7 +111,8 @@ enum ProcessEnumerator {
             for row in rows.values {
                 if DenyList.isDenied(comm: row.name, path: row.path) {
                     roots.insert(row.pid)
-                } else if moderate, row.bundles.contains(where: protected) {
+                } else if moderate, let path = row.path,
+                          PlistHelpers.applicationRoots(from: path).contains(where: protected) {
                     roots.insert(row.pid)
                 }
             }
@@ -165,7 +165,7 @@ enum ProcessEnumerator {
             let root = row.root ?? app.bundleURL
             let owner = root.flatMap(PlistHelpers.bundleIdentifier) ?? app.bundleIdentifier
             if let targetPath {
-                guard root?.resolvingSymlinksInPath().path == targetPath else { continue }
+                guard owner == targetBundleID, root?.resolvingSymlinksInPath().path == targetPath else { continue }
             } else if let targetBundleID, owner != targetBundleID && app.bundleIdentifier != targetBundleID { continue }
             let name = root.map { FileManager.default.displayName(atPath: $0.path) } ?? app.localizedName ?? row.name
             var pending = [seed]
@@ -190,11 +190,6 @@ enum ProcessEnumerator {
         let path: String?
         let identity: ProcessIdentity?
         var root: URL? { path.flatMap(PlistHelpers.topLevelApplicationRoot) }
-        var bundles: [URL] {
-            guard let path else { return [] }
-            let roots = PlistHelpers.applicationRoots(from: path)
-            return [roots.outermost, roots.innermost].compactMap { $0 }
-        }
     }
 
     enum SnapshotError: Error { case invalidOutput, failed(Int32) }
