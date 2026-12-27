@@ -44,3 +44,7 @@ Recorded by agent: killeverybody-r20
 | 50개 | 쓰기 | 0.0135 | 0.0085 | 37.16% |
 
 고유 ID는 org.example. 뒤에 인덱스, 점, a 60개를 붙였다. 혼합 입력은 4개마다 하나씩 앞에 공백, 뒤에 줄바꿈을 추가했다. 쓰기에는 중복 2,000개와 빈 문자열·유니코드 7개를 더했다. 50개는 혼합 입력 앞부분이다. 반대로 같은 ID만 25,000번 넣으면 초기 용량을 남기고 읽기 5.8568 → 5.9273ms, 쓰기 1.1897 → 1.2315ms로 소폭 느려졌다.
+
+## Release follow-up
+
+The v3.1.2 archive reported 3.1.1 (20). Keep that tag intact and ship the app and CLI as 3.1.3 (21) for the version-checked DMG and appcast workflow.
