@@ -19,7 +19,7 @@ struct PolicyDocument: Encodable, Equatable {
     }
 
     static func normalized(_ ids: [String]) -> [String] {
-        var seen = Set<String>()
+        var seen = Set<String>(minimumCapacity: ids.count)
         return ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
