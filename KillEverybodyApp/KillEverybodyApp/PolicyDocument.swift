@@ -47,7 +47,13 @@ struct PolicyDocument: Encodable, Equatable {
         )
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try enc.encode(doc)
+        let pretty = try enc.encode(doc)
+        guard pretty.count > limit else { return pretty }
+        // A valid compact import can exceed the read limit after indentation.
+        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let compact = try enc.encode(doc)
+        guard compact.count <= limit else { throw PolicyError.tooLarge }
+        return compact
     }
 
     static func decodeDocument(from data: Data) throws -> PolicyDocument {

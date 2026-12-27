@@ -35,7 +35,7 @@ enum LaunchAgentSuppressor {
                       !bundleID.hasPrefix("com.apple."), bundleIDs.contains(bundleID)
                 else { continue }
 
-                if let reason = bootout(label: label) {
+                if let reason = bootout(label: label, program: program) {
                     failures.append(Failure(label: label, reason: reason))
                 }
             }
@@ -56,13 +56,26 @@ enum LaunchAgentSuppressor {
             || keepAlive?.isEmpty == false || FileManager.default.isExecutableFile(atPath: executable.path)
     }
 
-    private static func bootout(label: String) -> String? {
+    static func matchesProgram(_ program: String, in service: String) -> Bool {
+        // Only the top-level field identifies the loaded executable. A label
+        // may also occur in a stale plist or be shared across directories.
+        let prefix = "\tprogram = "
+        let fields = service.split(separator: "\n").filter { $0.hasPrefix(prefix) }
+        guard fields.count == 1 else { return false }
+        let loaded = String(fields[0].dropFirst(prefix.count))
+        guard loaded.hasPrefix("/") else { return false }
+        return URL(fileURLWithPath: loaded).resolvingSymlinksInPath().path
+            == URL(fileURLWithPath: program).resolvingSymlinksInPath().path
+    }
+
+    private static func bootout(label: String, program: String) -> String? {
         let service = "gui/\(getuid())/\(label)"
         do {
             let check = try launchctl("print", service)
             // launchctl returns 113 (service not found) for an unloaded GUI service.
             if check.status == 113 { return nil }
-            guard check.status == 0 else { return check.message.isEmpty ? "launchctl: \(check.status)" : check.message }
+            guard check.status == 0 else { return "launchctl: \(check.status)" }
+            guard matchesProgram(program, in: check.message) else { return nil }
             let result = try launchctl("bootout", service)
             guard result.status != 0, result.status != 113 else { return nil }
             if try launchctl("print", service).status == 113 { return nil }
@@ -76,11 +89,16 @@ enum LaunchAgentSuppressor {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         process.arguments = [action, service]
-        let errors = Pipe()
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = errors
+        let output = Pipe()
+        if action == "print" {
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+        } else {
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = output
+        }
         try process.run()
-        let data = errors.fileHandleForReading.readDataToEndOfFile()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         return (process.terminationStatus, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
