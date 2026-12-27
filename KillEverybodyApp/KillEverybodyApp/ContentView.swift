@@ -44,6 +44,7 @@ private struct ExceptionAppsView: View {
     @State private var terminatingPaths: Set<String> = []
 
     private var filteredApplications: [ApplicationInfo] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered = applications.filter { app in
             let matchesFilter: Bool
             switch filter {
@@ -52,7 +53,6 @@ private struct ExceptionAppsView: View {
             case .loginItems: matchesFilter = app.isLoginItem
             }
             guard matchesFilter else { return false }
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !query.isEmpty else { return true }
             return app.name.localizedCaseInsensitiveContains(query)
                 || app.bundleID.localizedCaseInsensitiveContains(query)
@@ -101,6 +101,7 @@ private struct ExceptionAppsView: View {
             .labelsHidden()
 
             Group {
+                let visibleApps = isLoading ? [] : filteredApplications
                 if isLoading {
                     VStack(spacing: 10) {
                         ProgressView()
@@ -108,7 +109,7 @@ private struct ExceptionAppsView: View {
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if filteredApplications.isEmpty {
+                } else if visibleApps.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 28))
@@ -120,7 +121,7 @@ private struct ExceptionAppsView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(filteredApplications) { app in
+                    List(visibleApps) { app in
                         Toggle(isOn: Binding(
                             get: { settings.isExempt(app.bundleID) },
                             set: { settings.setExempt(app.bundleID, enabled: $0) }
