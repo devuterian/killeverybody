@@ -31,10 +31,6 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         }
     }
 
-    func format(_ key: AppText, _ arguments: CVarArg...) -> String {
-        format(key, arguments: arguments)
-    }
-
     func format(_ key: AppText, arguments: [CVarArg]) -> String {
         String(
             format: text(key),

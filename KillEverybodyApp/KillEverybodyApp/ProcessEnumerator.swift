@@ -2,37 +2,6 @@ import AppKit
 import Darwin
 import Foundation
 
-enum KillScope: String, CaseIterable, Identifiable {
-    case guiOnly
-    case userProcesses
-    case adminUserProcesses
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .guiOnly: return "GUI 앱만"
-        case .userProcesses: return "현재 사용자 프로세스 전체"
-        case .adminUserProcesses: return "관리자 권한(실험적)"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .guiOnly:
-            return "실행 중인 앱만 대상으로 합니다. 시스템 필수·에이전트·메뉴 막대 쪽(설정·프리셋·LSUIElement)은 제외합니다."
-        case .userProcesses:
-            return "현재 로그인 사용자 UID와 같은 프로세스를 대상으로 합니다. denylist·에이전트·보호 번들은 제외합니다."
-        case .adminUserProcesses:
-            return "대상 목록은 「현재 사용자 프로세스 전체」와 동일합니다. kill에 관리자 암호를 사용합니다. 비권장·실험용입니다."
-        }
-    }
-
-    var usesAdminShell: Bool {
-        self == .adminUserProcesses
-    }
-}
-
 struct KillCandidate: Identifiable, Hashable {
     let identity: ProcessIdentity
     var id: Int32 { identity.pid }
@@ -41,13 +10,6 @@ struct KillCandidate: Identifiable, Hashable {
     let path: String?
     let bundleID: String?
     let reason: String
-
-    var subtitle: String {
-        var parts: [String] = []
-        if let p = path { parts.append(p) }
-        if let b = bundleID { parts.append(b) }
-        return parts.joined(separator: " · ")
-    }
 }
 
 struct SuspendedApplicationSnapshot {
@@ -76,23 +38,6 @@ struct ProcessIdentity: Hashable {
 
 enum ProcessEnumerator {
     private static var ownBundleID: String? { Bundle.main.bundleIdentifier }
-
-    static func collectCandidates(
-        scope: KillScope,
-        protectedBundleIDs: Set<String>,
-        excludingPID: pid_t = getpid()
-    ) throws -> [KillCandidate] {
-        switch scope {
-        case .guiOnly:
-            return try collectGUI(protectedBundleIDs: protectedBundleIDs, excludingPID: excludingPID)
-        case .userProcesses, .adminUserProcesses:
-            return try collectUserProcesses(
-                protectedBundleIDs: protectedBundleIDs,
-                respectUserAndAgentProtection: true,
-                excludingPID: excludingPID
-            )
-        }
-    }
 
     /// 메인 창 두 모드: `aggressive`면 denylist만 제외, `moderate`면 예외·LSUIElement·메뉴바 보호 유지.
     static func collectUserKillCandidates(
@@ -237,33 +182,9 @@ enum ProcessEnumerator {
         return candidates.values.sorted { $0.pid < $1.pid }
     }
 
-    private static func collectGUI(protectedBundleIDs: Set<String>, excludingPID: pid_t) throws -> [KillCandidate] {
-        let tree = try Tree()
-        let blocked = tree.protectedPIDs(protectedBundleIDs, moderate: true, excludingPID: excludingPID)
-        return tree.apps.compactMap { app -> KillCandidate? in
-            let pid = app.processIdentifier
-            guard !blocked.contains(pid), let row = tree.rows[pid], let identity = row.identity else { return nil }
-            return KillCandidate(identity: identity, name: app.localizedName ?? row.name, path: row.path,
-                                 bundleID: app.bundleIdentifier, reason: "GUI 앱")
-        }.sorted { $0.pid < $1.pid }
-    }
-
-    private static func collectUserProcesses(
-        protectedBundleIDs: Set<String>, respectUserAndAgentProtection: Bool, excludingPID: pid_t
-    ) throws -> [KillCandidate] {
-        let tree = try Tree()
-        let blocked = tree.protectedPIDs(protectedBundleIDs, moderate: respectUserAndAgentProtection, excludingPID: excludingPID)
-        return tree.rows.values.compactMap { row -> KillCandidate? in
-            guard !blocked.contains(row.pid), let identity = row.identity else { return nil }
-            return KillCandidate(identity: identity, name: row.name, path: row.path,
-                                 bundleID: row.root.flatMap(PlistHelpers.bundleIdentifier), reason: "UID \(row.uid)")
-        }.sorted { $0.pid < $1.pid }
-    }
-
     private struct PSRow {
         let pid: pid_t
         let ppid: pid_t
-        let uid: uid_t
         let state: String
         let name: String
         let path: String?
@@ -321,7 +242,7 @@ enum ProcessEnumerator {
                 return value
             }
             let (name, path) = command(parts[4], executablePath: ProcPath.path(for: pid))
-            rows.append(PSRow(pid: pid, ppid: ppid, uid: u, state: String(parts[3]), name: name, path: path, identity: identity))
+            rows.append(PSRow(pid: pid, ppid: ppid, state: String(parts[3]), name: name, path: path, identity: identity))
         }
         guard rows.contains(where: { $0.pid == getpid() }) else { throw SnapshotError.invalidOutput }
         return rows
