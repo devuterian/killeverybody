@@ -87,8 +87,8 @@ final class SettingsStore: ObservableObject {
         exemptBundleIDs.append(t)
     }
 
-    func removeExempt(at offsets: IndexSet) {
-        exemptBundleIDs.remove(atOffsets: offsets)
+    func removeExempt(_ id: String) {
+        exemptBundleIDs.removeAll { $0 == id }
     }
 
     func isExempt(_ id: String) -> Bool {
@@ -99,7 +99,7 @@ final class SettingsStore: ObservableObject {
         if enabled {
             addExempt(id)
         } else {
-            exemptBundleIDs.removeAll { $0 == id }
+            removeExempt(id)
         }
     }
 

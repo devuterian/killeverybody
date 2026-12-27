@@ -291,6 +291,25 @@ private struct AdvancedSettingsView: View {
                     newExemptID = ""
                 }
                 .disabled(newExemptID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if !settings.exemptBundleIDs.isEmpty {
+                    Text(settings.text(.exceptionBundleIDs))
+                    List(settings.exemptBundleIDs, id: \.self) { id in
+                        HStack {
+                            Text(id)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+                                .help(id)
+                            Spacer()
+                            Button(settings.text(.removeException)) {
+                                settings.removeExempt(id)
+                            }
+                            .buttonStyle(.borderless)
+                            .fixedSize()
+                        }
+                    }
+                    .frame(height: 120)
+                }
             }
 
             Section(settings.text(.menubarBundles)) {

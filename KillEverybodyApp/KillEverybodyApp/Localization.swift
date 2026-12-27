@@ -88,6 +88,8 @@ enum AppText: String {
     case addBundleID = "Add Bundle ID"
     case bundleIDExample = "Example: com.apple.Safari"
     case addToExceptions = "Add to Exceptions"
+    case exceptionBundleIDs = "Exception Bundle IDs"
+    case removeException = "Remove"
     case menubarBundles = "Apps Treated as Menu Bar Apps"
     case menubarHint = "Use this to protect an app like a menu bar utility even when it isn’t an LSUIElement app."
     case bundleID = "Bundle ID"
@@ -161,6 +163,8 @@ private enum AppTranslations {
         .addBundleID: "번들 ID 직접 추가",
         .bundleIDExample: "예: com.apple.Safari",
         .addToExceptions: "예외에 추가",
+        .exceptionBundleIDs: "예외 번들 ID",
+        .removeException: "제거",
         .menubarBundles: "메뉴 막대로 취급할 앱",
         .menubarHint: "LSUIElement가 아니어도 메뉴 막대 앱처럼 보호하고 싶을 때 사용해요.",
         .bundleID: "번들 ID",
@@ -233,6 +237,8 @@ private enum AppTranslations {
         .addBundleID: "バンドル ID を追加",
         .bundleIDExample: "例: com.apple.Safari",
         .addToExceptions: "例外に追加",
+        .exceptionBundleIDs: "例外のバンドル ID",
+        .removeException: "削除",
         .menubarBundles: "メニューバーアプリとして扱うアプリ",
         .menubarHint: "LSUIElement でなくても、メニューバーアプリと同じように保護したい場合に使います。",
         .bundleID: "バンドル ID",
